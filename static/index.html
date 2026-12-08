@@ -7,7 +7,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/style.css?v=8">
+    <link rel="stylesheet" href="/static/style.css?v=9">
     <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
 </head>
 <body>
@@ -142,8 +142,24 @@
                 </div>
 
                 <div class="results-container hidden" id="resultsContainer">
+                    <!-- What is open right now -->
+                    <div class="result-hero" id="resultHero">
+                        <div class="hero-main">
+                            <span class="hero-src" id="heroSrc">Video</span>
+                            <h3 id="heroTitle">-</h3>
+                            <p id="heroLine"></p>
+                        </div>
+                        <span class="hero-state" id="heroState"></span>
+                    </div>
+
                     <!-- Live progress -->
                     <div class="progress-banner hidden" id="progressBanner">
+                        <ol class="stepper" id="stepper">
+                            <li data-step="audio">Audio</li>
+                            <li data-step="detect">Find cuts</li>
+                            <li data-step="shots">Describe shots</li>
+                            <li data-step="synthesis">Write prompt</li>
+                        </ol>
                         <div class="progress-top">
                             <strong id="progressTitle">Starting…</strong>
                             <span id="progressTime"></span>
@@ -154,52 +170,82 @@
 
                     <div class="notice hidden" id="warningBox"></div>
 
-                    <!-- Overview -->
-                    <div class="summary-grid hidden" id="summaryGrid"></div>
+                    <!-- Tabs -->
+                    <nav class="result-tabs hidden" id="resultTabs" role="tablist">
+                        <button type="button" class="result-tab active" data-tab="overview" role="tab">📊 Overview</button>
+                        <button type="button" class="result-tab" data-tab="shots" role="tab">🎬 Shots <span class="tab-count" id="shotCount">0</span></button>
+                        <button type="button" class="result-tab" data-tab="prompt" role="tab">✨ Recreate prompt</button>
+                        <button type="button" class="result-tab" data-tab="chat" role="tab">💬 Ask AI</button>
+                    </nav>
 
-                    <!-- Timeline -->
-                    <div class="timeline-section hidden" id="timelineSection">
-                        <h4>Shot timeline <span class="muted">(click a shot to jump to it)</span></h4>
-                        <div class="timeline" id="timeline"></div>
+                    <!-- Overview -->
+                    <div class="tab-panel" data-panel="overview">
+                        <div class="summary-grid hidden" id="summaryGrid"></div>
+
+                        <div class="timeline-section hidden" id="timelineSection">
+                            <h4>Shot timeline <span class="muted">each block is one shot, sized by how long it lasts. Click one to open it.</span></h4>
+                            <div class="timeline" id="timeline"></div>
+                            <div class="timeline-scale" id="timelineScale"></div>
+                        </div>
+
+                        <div class="story hidden" id="storyBox">
+                            <h4>Shot by shot at a glance</h4>
+                            <div class="story-list" id="storyList"></div>
+                        </div>
                     </div>
 
-                    <!-- Shot cards -->
-                    <div class="shot-list" id="shotList"></div>
-
-                    <!-- Recreation prompt -->
-                    <div class="report-box hidden" id="promptBox">
-                        <div class="report-header">
-                            <span class="report-model-tag" id="reportModelTag"></span>
+                    <!-- Shots -->
+                    <div class="tab-panel hidden" data-panel="shots">
+                        <div class="shots-toolbar">
+                            <span class="muted">Click a shot to see its frames, camera, lighting and generation prompt.</span>
                             <div class="report-actions">
-                                <button class="btn btn-secondary btn-sm" id="copyShotPromptsBtn" title="One structured JSON prompt per shot">📋 Copy all shot prompts (JSON)</button>
-                                <button class="btn btn-secondary btn-sm" id="copyPromptBtn">📋 Copy master prompt</button>
-                                <button class="btn btn-secondary btn-sm" id="copyReportBtn">📋 Copy full report</button>
+                                <button class="btn btn-secondary btn-sm" id="expandAllBtn" type="button">Expand all</button>
+                                <button class="btn btn-secondary btn-sm" id="collapseAllBtn" type="button">Collapse all</button>
                             </div>
                         </div>
-                        <div class="report-body markdown-body" id="reportMarkdown"></div>
+                        <div class="shot-list" id="shotList"></div>
+                    </div>
+
+                    <!-- Recreation prompt -->
+                    <div class="tab-panel hidden" data-panel="prompt">
+                        <div class="tab-empty" id="promptEmpty">No recreation prompt yet. It is written after every shot has been described.</div>
+                        <div class="report-box hidden" id="promptBox">
+                            <div class="report-header">
+                                <span class="report-model-tag" id="reportModelTag"></span>
+                                <div class="report-actions">
+                                    <button class="btn btn-secondary btn-sm" id="copyShotPromptsBtn" title="One structured JSON prompt per shot">📋 Copy all shot prompts (JSON)</button>
+                                    <button class="btn btn-secondary btn-sm" id="copyPromptBtn">📋 Copy master prompt</button>
+                                    <button class="btn btn-secondary btn-sm" id="copyReportBtn">📋 Copy full report</button>
+                                </div>
+                            </div>
+                            <div class="report-body markdown-body" id="reportMarkdown"></div>
+                        </div>
                     </div>
 
                     <!-- Interactive Context Memory Chat -->
-                    <div class="chat-context-box hidden" id="chatBox">
-                        <div class="chat-header">
-                            <div class="chat-title">
-                                <h3>💬 Ask about these shots</h3>
-                                <span class="chat-badge">🧠 Shot report in memory</span>
+                    <div class="tab-panel hidden" data-panel="chat">
+                        <div class="tab-empty" id="chatEmpty">You can ask questions once the analysis has finished.</div>
+                        <div class="chat-context-box hidden" id="chatBox">
+                            <div class="chat-header">
+                                <div class="chat-title">
+                                    <h3>💬 Ask about these shots</h3>
+                                    <span class="chat-badge">🧠 Shot report in memory</span>
+                                </div>
+                                <p>Ask follow-ups or request a generation prompt for any single shot</p>
                             </div>
-                            <p>Ask follow-ups or request a generation prompt for any single shot</p>
-                        </div>
 
-                        <div class="chat-messages" id="chatThread"></div>
+                            <div class="chat-messages" id="chatThread"></div>
 
-                        <div class="chat-input-area">
-                            <input type="text" id="chatInput" placeholder="e.g. Write a video prompt for shot 3 only..." autocomplete="off">
-                            <button class="btn btn-primary" id="sendChatBtn"><span>Send ➔</span></button>
-                        </div>
+                            <div class="chat-input-area">
+                                <input type="text" id="chatInput" placeholder="e.g. Write a video prompt for shot 3 only..." autocomplete="off">
+                                <button class="btn btn-primary" id="sendChatBtn"><span>Send ➔</span></button>
+                            </div>
 
-                        <div class="quick-chips">
-                            <button class="chip-btn" data-question="Write a standalone video-generation prompt for each shot, one per shot, with its exact duration.">🎬 Prompt per shot</button>
-                            <button class="chip-btn" data-question="Which shots are close-ups of the jewellery and which show the model? Give shot numbers.">🔍 Close-ups vs model</button>
-                            <button class="chip-btn" data-question="Describe the editing rhythm: shot lengths, pacing changes and where the video speeds up or slows down.">⏱️ Editing rhythm</button>
+                            <div class="quick-chips">
+                                <button class="chip-btn" data-question="Write a standalone video-generation prompt for each shot, one per shot, with its exact duration.">🎬 Prompt per shot</button>
+                                <button class="chip-btn" data-question="Which shots are close-ups of the product and which show the person? Give shot numbers.">🔍 Close-ups vs person</button>
+                                <button class="chip-btn" data-question="Describe the editing rhythm: shot lengths, pacing changes and where the video speeds up or slows down.">⏱️ Editing rhythm</button>
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -208,6 +254,6 @@
     </div>
 
 
-    <script src="/static/app.js?v=8"></script>
+    <script src="/static/app.js?v=9"></script>
 </body>
 </html>

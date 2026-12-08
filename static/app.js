@@ -1,4 +1,4 @@
-const APP_VERSION = 'shots-ui-8-history';
+const APP_VERSION = 'shots-ui-9-tabs';
 
 // Report every browser-side step/error to the server log (and the console) so failures are never silent.
 function clientLog(level, message, detail) {
@@ -252,46 +252,130 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
+    // ---------- layout helpers: hero, tabs, stepper ----------
+    const resultTabs = $('resultTabs');
+    const shotCount = $('shotCount');
+    const storyBox = $('storyBox');
+    const storyList = $('storyList');
+    const timelineScale = $('timelineScale');
+    const promptEmpty = $('promptEmpty');
+    const chatEmpty = $('chatEmpty');
+    const heroSrc = $('heroSrc');
+    const heroTitle = $('heroTitle');
+    const heroLine = $('heroLine');
+    const heroState = $('heroState');
+    const stepper = $('stepper');
+    const STEPS = ['audio', 'detect', 'shots', 'synthesis'];
+
+    function setHero(src, title, line) {
+        heroSrc.textContent = src;
+        heroSrc.className = `hero-src ${src === 'Instagram reel' ? 'reel' : 'upload'}`;
+        heroTitle.textContent = title || '-';
+        heroLine.textContent = line || '';
+    }
+    function setHeroState(text, kind) {
+        heroState.textContent = text || '';
+        heroState.className = `hero-state ${kind || ''}`;
+    }
+    // Uploads made from the dropzone (not opened from the list) get a hero too.
+    function heroForCurrentFile() {
+        if (!(currentReel || '').startsWith('reel:') && currentUploadedFilename) setHero('Upload', metaFileName.textContent, '');
+    }
+
+    function showTab(name) {
+        resultTabs.querySelectorAll('.result-tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
+        resultsContainer.querySelectorAll('.tab-panel').forEach((p) => p.classList.toggle('hidden', p.dataset.panel !== name));
+    }
+    resultTabs.querySelectorAll('.result-tab').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
+
+    function openShot(index) {
+        showTab('shots');
+        const card = document.getElementById(`shot-${index}`);
+        if (!card) return;
+        card.open = true;
+        card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        card.classList.add('flash');
+        setTimeout(() => card.classList.remove('flash'), 1200);
+    }
+
+    $('expandAllBtn').addEventListener('click', () => shotList.querySelectorAll('.shot-card').forEach((c) => { c.open = true; }));
+    $('collapseAllBtn').addEventListener('click', () => shotList.querySelectorAll('.shot-card').forEach((c) => { c.open = false; }));
+
+    function setStep(stage) {
+        const at = STEPS.indexOf(stage);
+        stepper.querySelectorAll('li').forEach((li) => {
+            const i = STEPS.indexOf(li.dataset.step);
+            li.classList.toggle('done', at > i || stage === 'done');
+            li.classList.toggle('now', at === i);
+        });
+    }
+
+    // Turn raw pipeline warnings into one plain sentence each.
+    function friendlyWarnings(list) {
+        const out = [];
+        const quota = list.some((w) => /quota|rate limit|429/i.test(w));
+        if (quota) out.push('Some AI descriptions are missing because the Groq usage limit was reached. Cuts, motion, colours and on-screen text are still measured. Press <strong>🎬 Analyze Shots</strong> later to fill in the rest.');
+        list.filter((w) => !/quota|rate limit|429|final prompt not generated/i.test(w)).forEach((w) => out.push(esc(w)));
+        return out;
+    }
+
     function failAnalysis(message) {
         clientLog('error', 'analysis failed', message);
         stopPolling();
         progressBanner.classList.add('hidden');
         analyzeBtn.disabled = false;
         setStatus('Error', '#f87171');
+        setHeroState('Failed', 'bad');
         warningBox.classList.remove('hidden', 'ok');
-        warningBox.textContent = `Analysis failed: ${message}`;
+        warningBox.textContent = `The analysis stopped: ${message}`;
         resultsContainer.classList.remove('hidden');
         emptyState.classList.add('hidden');
     }
 
     function showProgress(job) {
+        heroForCurrentFile();
         progressBanner.classList.remove('hidden');
+        resultTabs.classList.remove('hidden');
+        setHeroState('Analyzing…', 'busy');
         const total = job.total || 0;
         const done = job.current || 0;
-        const pct = total ? Math.round((done / total) * 100) : 4;
-        progressFill.style.width = `${Math.max(pct, 4)}%`;
-        progressTitle.textContent = total && job.stage === 'shots'
-            ? `Shot ${Math.min(done + 1, total)} of ${total}` : job.message;
+        const stage = job.stage || (job.message && /cut|boundar/i.test(job.message) ? 'detect' : '');
+        setStep(stage);
+        // detect/audio are quick; shots are most of the work; the prompt is the last stretch
+        let pct = 4;
+        if (stage === 'detect') pct = 8;
+        if (stage === 'shots' && total) pct = 10 + Math.round((done / total) * 80);
+        if (stage === 'synthesis') pct = 94;
+        progressFill.style.width = `${pct}%`;
+        progressTitle.textContent = total && stage === 'shots'
+            ? `Describing shot ${Math.min(done + 1, total)} of ${total}` : (job.message || 'Working…');
         const eta = job.eta_s ? ` · about ${fmtTime(job.eta_s)} left` : '';
         progressTime.textContent = `${fmtTime(job.elapsed_s || 0)} elapsed${eta}`;
-        progressSub.textContent = job.message || '';
+        progressSub.textContent = done ? `${done} shot${done > 1 ? 's' : ''} ready below. You can open them while the rest are analyzed.` : '';
     }
 
     // ---------- 3. rendering ----------
     function resetResults() {
         progressBanner.classList.add('hidden');
-        [warningBox, summaryGrid, timelineSection, promptBox, chatBox].forEach((el) => el.classList.add('hidden'));
+        [warningBox, summaryGrid, timelineSection, promptBox, chatBox, storyBox, resultTabs].forEach((el) => el.classList.add('hidden'));
+        promptEmpty.classList.remove('hidden');
+        chatEmpty.classList.remove('hidden');
         warningBox.textContent = '';
         shotList.innerHTML = '';
         timeline.innerHTML = '';
+        timelineScale.innerHTML = '';
+        storyList.innerHTML = '';
         summaryGrid.innerHTML = '';
         reportMarkdown.innerHTML = '';
         chatThread.innerHTML = '';
+        shotCount.textContent = '0';
+        setHeroState('', '');
         chatHistory = [];
         currentReportText = '';
         currentChatContext = '';
         currentPromptText = '';
         currentShotPrompts = [];
+        showTab('overview');
     }
 
     // While running, only append newly finished shots (no flicker). The final render replaces them all,
@@ -300,13 +384,45 @@ document.addEventListener('DOMContentLoaded', () => {
         shots = shots || [];
         if (finalResult) {
             shotList.innerHTML = '';
-            shots.forEach((rep) => shotList.appendChild(buildShotCard(rep)));
+            storyList.innerHTML = '';
+            shots.forEach((rep) => { shotList.appendChild(buildShotCard(rep)); storyList.appendChild(buildStoryRow(rep)); });
             renderTimeline(shots, finalResult.video.duration_s);
-            return;
+        } else {
+            for (let i = shotList.children.length; i < shots.length; i++) {
+                shotList.appendChild(buildShotCard(shots[i]));
+                storyList.appendChild(buildStoryRow(shots[i]));
+            }
         }
-        for (let i = shotList.children.length; i < shots.length; i++) {
-            shotList.appendChild(buildShotCard(shots[i]));
-        }
+        shotCount.textContent = String(shots.length);
+        storyBox.classList.toggle('hidden', shots.length === 0);
+    }
+
+    const shotThumb = (rep) => {
+        const urls = rep.keyframe_urls || [];
+        return urls[Math.floor(urls.length / 2)] || urls[0] || '';
+    };
+    // One line per shot for the overview: what happens, or what was measured if the AI text is missing.
+    const shotLine = (rep) => {
+        const d = rep.description || {};
+        if (has(d.summary)) return d.summary;
+        const m = rep.measurements || {};
+        const bits = [m.motion && m.motion.label, m.visual && m.visual.warmth && `${m.visual.warmth} tones`,
+            (m.on_screen_text || []).length ? `text: ${m.on_screen_text.join(' · ')}` : ''].filter(Boolean);
+        return bits.length ? `${bits.join(', ')} (no AI description)` : 'No description';
+    };
+
+    function buildStoryRow(rep) {
+        const s = rep.shot;
+        const row = document.createElement('button');
+        row.type = 'button';
+        row.className = 'story-row';
+        const thumb = shotThumb(rep);
+        row.innerHTML = `
+            ${thumb ? `<img src="${esc(thumb)}" alt="" loading="lazy">` : '<span class="story-noimg">🎞️</span>'}
+            <span class="story-num">${s.index}</span>
+            <span class="story-text"><b>${s.start_s}s – ${s.end_s}s</b> · ${(s.end_s - s.start_s).toFixed(1)}s<br>${esc(shotLine(rep))}</span>`;
+        row.addEventListener('click', () => openShot(s.index));
+        return row;
     }
 
     function showResult(job) {
@@ -315,29 +431,44 @@ document.addEventListener('DOMContentLoaded', () => {
         const hasWarnings = r.warnings && r.warnings.length > 0;
         if (hasWarnings) setStatus('Complete with warnings', '#fbbf24');
         else setStatus(job.cached ? 'Loaded from cache' : 'Analysis Complete', '#34d399');
+        heroForCurrentFile();
+        resultTabs.classList.remove('hidden');
+        setStep('done');
 
         // Overview
         const a = r.audio || {};
+        const avg = r.video.duration_s / Math.max(r.shots.length, 1);
+        const cap = (t) => String(t).replace(/^./, (c) => c.toUpperCase());
+        const pace = avg < 1.2 ? 'Very fast cuts' : avg < 2.5 ? 'Fast cuts' : avg < 5 ? 'Steady pace' : 'Slow, lingering shots';
+        const described = r.shots.filter((x) => x.description && has(x.description.summary)).length;
+        heroLine.textContent = `${r.shots.length} shots in ${r.video.duration_s}s · ${pace.toLowerCase()}${a.available && a.tempo_bpm ? ` · ${Math.round(a.tempo_bpm)} BPM music` : ''}`;
+        if (described < r.shots.length) setHeroState(`${described}/${r.shots.length} shots described`, 'warn');
+        else setHeroState('Complete', 'ok');
+
         const items = [
-            ['Shots', r.shots.length],
-            ['Duration', `${r.video.duration_s}s`],
-            ['Format', `${r.video.aspect_ratio || ''} · ${r.video.width}×${r.video.height}`],
-            ['Frame rate', `${r.video.fps} fps`],
-            ['Avg shot', `${(r.video.duration_s / r.shots.length).toFixed(1)}s`],
-            ['Audio', a.available ? `${a.energy || ''}${a.tempo_bpm ? ` · ${Math.round(a.tempo_bpm)} BPM` : ''}` : 'none'],
+            ['🎬', 'Shots', r.shots.length, `${described} described by AI`],
+            ['⏱️', 'Length', `${r.video.duration_s}s`, `${r.video.fps} fps`],
+            ['✂️', 'Avg shot', `${avg.toFixed(1)}s`, pace],
+            ['📐', 'Format', r.video.aspect_ratio || '-', `${r.video.width}×${r.video.height} ${r.video.orientation || ''}`],
+            ['🎵', 'Audio', a.available ? (a.energy ? cap(/energy/i.test(a.energy) ? a.energy : `${a.energy} energy`) : 'Yes') : 'None', a.available && a.tempo_bpm ? `${Math.round(a.tempo_bpm)} BPM` : ''],
         ];
-        summaryGrid.innerHTML = items.map(([k, v]) =>
-            `<div class="summary-item"><span>${esc(k)}</span><strong>${esc(v)}</strong></div>`).join('');
+        summaryGrid.innerHTML = items.map(([icon, k, v, sub]) =>
+            `<div class="summary-item"><span>${icon} ${esc(k)}</span><strong>${esc(v)}</strong>${sub ? `<em>${esc(sub)}</em>` : ''}</div>`).join('');
         if (r.persistent_text && r.persistent_text.length) {
             summaryGrid.insertAdjacentHTML('beforeend',
-                `<div class="summary-item wide"><span>Logos / watermarks throughout</span><strong>${esc(r.persistent_text.join(' · '))}</strong></div>`);
+                `<div class="summary-item wide"><span>🔤 Logos / text seen throughout</span><strong>${esc(r.persistent_text.join(' · '))}</strong></div>`);
+        }
+        if (a.available && has(a.transcript)) {
+            summaryGrid.insertAdjacentHTML('beforeend',
+                `<div class="summary-item wide"><span>🗣️ What is said</span><strong class="transcript">${esc(a.transcript)}</strong></div>`);
         }
         summaryGrid.classList.remove('hidden');
 
-        // Warnings (quota, truncation ...)
-        if (r.warnings && r.warnings.length) {
+        // Warnings, in plain words
+        const notes = friendlyWarnings(r.warnings || []);
+        if (notes.length) {
             warningBox.classList.remove('hidden', 'ok');
-            warningBox.innerHTML = r.warnings.map((w) => `⚠️ ${esc(w)}`).join('<br>');
+            warningBox.innerHTML = notes.map((w) => `⚠️ ${w}`).join('<br>');
         }
         if (job.cached) {
             warningBox.classList.remove('hidden');
@@ -357,10 +488,15 @@ document.addEventListener('DOMContentLoaded', () => {
         if (r.recreation_prompt) {
             reportMarkdown.innerHTML = renderMarkdown(r.recreation_prompt);
             promptBox.classList.remove('hidden');
+            promptEmpty.classList.add('hidden');
+        } else {
+            promptEmpty.textContent = 'No recreation prompt for this video yet, because the AI limit was reached before it could be written. Press 🎬 Analyze Shots later to create it.';
+            promptEmpty.classList.remove('hidden');
         }
 
         // Chat
         chatBox.classList.remove('hidden');
+        chatEmpty.classList.add('hidden');
         appendChatMessage('ai', `I have all <strong>${r.shots.length} shots</strong> in memory. Ask about any shot, e.g. <em>"Write a prompt for shot 3 only"</em>.`);
     }
 
@@ -379,16 +515,16 @@ document.addEventListener('DOMContentLoaded', () => {
             const seg = document.createElement('button');
             seg.className = 'timeline-seg';
             seg.style.flex = String(len);
+            const thumb = shotThumb(rep);
             const color = (rep.measurements.visual.palette || [])[0] || '#334155';
-            seg.style.background = color;
-            seg.title = `Shot ${s.index} · ${s.start_s}s–${s.end_s}s (${len.toFixed(1)}s)`;
+            seg.style.background = thumb ? `center / cover no-repeat url("${thumb}"), ${color}` : color;
+            seg.title = `Shot ${s.index} · ${s.start_s}s–${s.end_s}s (${len.toFixed(1)}s)\n${shotLine(rep)}`;
             seg.innerHTML = `<span>${s.index}</span>`;
-            seg.addEventListener('click', () => {
-                const card = document.getElementById(`shot-${s.index}`);
-                if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
-            });
+            seg.addEventListener('click', () => openShot(s.index));
             timeline.appendChild(seg);
         });
+        const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => `<span>${(duration * f).toFixed(f === 0 ? 0 : 1)}s</span>`);
+        timelineScale.innerHTML = ticks.join('');
         timelineSection.classList.remove('hidden');
     }
 
@@ -402,7 +538,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const d = rep.description || {};
         const j = d.product || d.jewellery || {};
         const dur = (s.end_s - s.start_s).toFixed(2);
-        const card = document.createElement('article');
+        const card = document.createElement('details');
         card.className = 'shot-card';
         card.id = `shot-${s.index}`;
 
@@ -429,10 +565,11 @@ document.addEventListener('DOMContentLoaded', () => {
                 </div>
             </div>` : '';
 
-        const body = rep.error && !Object.keys(d).length
-            ? `<p class="shot-error">⚠️ ${esc(rep.error)}</p>`
-            : `<p class="shot-summary">${esc(d.summary)}</p>
-               <div class="kv-grid">
+        const noAi = !Object.keys(d).length;
+        const body = noAi
+            ? `<p class="shot-error">${rep.error && !/quota|rate limit|429/i.test(rep.error)
+                ? `⚠️ ${esc(rep.error)}` : 'No AI description for this shot (the Groq usage limit was reached). The measurements above are still accurate.'}</p>`
+            : `<div class="kv-grid">
                    ${field('Camera angle', d.camera_angle)}${field('Distance', d.camera_distance)}
                    ${field('Movement', d.camera_movement)}${field('Lens', d.lens_feel)}
                    ${field('Lighting', d.lighting_setup)}${field('Background', d.background)}
@@ -445,33 +582,48 @@ document.addEventListener('DOMContentLoaded', () => {
         const models = d.model_prompts || {};
         const promptBlock = sp ? `
             <details class="vp">
-                <summary>🧾 Video prompt <button class="btn btn-secondary btn-sm vp-copy" type="button">📋 Copy</button></summary>
+                <summary>🧾 Generation prompt for this shot <button class="btn btn-secondary btn-sm vp-copy" type="button">📋 Copy</button></summary>
                 <div class="vp-tabs">
                     <button type="button" class="vp-tab active" data-tab="json">JSON</button>
-                    ${['seedance', 'veo', 'kling', 'runway'].filter((m) => models[m]).map((m) =>
-                        `<button type="button" class="vp-tab" data-tab="${m}">${m[0].toUpperCase() + m.slice(1)}</button>`).join('')}
+                    ${['seedance', 'veo', 'kling', 'runway'].filter((x) => models[x]).map((x) =>
+                        `<button type="button" class="vp-tab" data-tab="${x}">${x[0].toUpperCase() + x.slice(1)}</button>`).join('')}
                 </div>
                 <pre class="vp-body"></pre>
                 ${d.structured_prompt ? '<p class="vp-note">provenance in the JSON: <b>measured</b> = computed from the video, <b>ai_estimate</b> = vision model, <b>default</b> = rule.</p>' : ''}
             </details>` : '';
 
+        const thumb = shotThumb(rep);
         card.innerHTML = `
-            <header class="shot-head">
-                <div class="shot-title">
-                    <span class="shot-num">Shot ${s.index}</span>
-                    <span class="shot-time">${s.start_s}s – ${s.end_s}s</span>
-                    <span class="shot-dur">${dur}s</span>
-                    <span class="shot-trans">${esc(s.transition_in)}</span>
+            <summary class="shot-head">
+                ${thumb ? `<img class="shot-thumb" src="${esc(thumb)}" alt="" loading="lazy">` : ''}
+                <div class="shot-headtext">
+                    <div class="shot-title">
+                        <span class="shot-num">Shot ${s.index}</span>
+                        <span class="shot-time">${s.start_s}s – ${s.end_s}s</span>
+                        <span class="shot-dur">${dur}s</span>
+                        ${has(s.transition_in) ? `<span class="shot-trans">${esc(s.transition_in)}</span>` : ''}
+                        ${noAi ? '<span class="shot-flag">measured only</span>' : ''}
+                    </div>
+                    <p class="shot-summary">${esc(shotLine(rep))}</p>
                 </div>
-                <button class="btn btn-secondary btn-sm jump-btn" data-t="${s.start_s}">▶ Play shot</button>
-            </header>
-            <div class="shot-frames">${frames}</div>
-            <div class="chip-row">${chips}</div>
-            ${body}
-            ${promptBlock}`;
+                <div class="shot-actions">
+                    <button class="btn btn-secondary btn-sm jump-btn" type="button" data-t="${s.start_s}">▶ Play</button>
+                    <span class="shot-caret" aria-hidden="true">▾</span>
+                </div>
+            </summary>
+            <div class="shot-body">
+                <div class="shot-frames">${frames}</div>
+                <div class="chip-row">${chips}</div>
+                ${body}
+                ${promptBlock}
+            </div>`;
 
         if (sp) wirePromptViewer(card, sp, models);
-        card.querySelector('.jump-btn').addEventListener('click', () => playShot(s.start_s, s.end_s));
+        card.querySelector('.jump-btn').addEventListener('click', (ev) => {
+            ev.preventDefault();      // don't toggle the card
+            ev.stopPropagation();
+            playShot(s.start_s, s.end_s);
+        });
         return card;
     }
 
@@ -714,6 +866,8 @@ document.addEventListener('DOMContentLoaded', () => {
         showReelVideo(data);
         emptyState.classList.add('hidden');
         resultsContainer.classList.remove('hidden');
+        setHero(kind === 'reel' ? 'Instagram reel' : 'Upload', kind === 'reel' ? data.shortcode : data.title,
+            reelTime(data.created_at) ? `Received ${reelTime(data.created_at)}` : '');
 
         if (data.status === 'done' && data.result) {
             resetResults();
@@ -728,12 +882,14 @@ document.addEventListener('DOMContentLoaded', () => {
         if (data.status === 'done' && data.legacy) {
             resetResults();
             setStatus('Older analysis', '#fbbf24');
+            setHeroState('Needs a re-run', 'warn');
             showReelNotice('This reel was analyzed before the shot-by-shot breakdown existed. Retry it to get the full shot analysis.', true);
             return;
         }
         if (data.status === 'new') {
             resetResults();
             setStatus('Not analyzed yet', '');
+            setHeroState('Not analyzed yet', '');
             progressBanner.classList.add('hidden');
             warningBox.classList.remove('hidden');
             warningBox.classList.add('ok');
@@ -745,6 +901,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (data.status === 'failed') {
             resetResults();
             setStatus('Error', '#f87171');
+            setHeroState('Failed', 'bad');
             showReelNotice(`⚠️ This ${kind === 'reel' ? 'reel' : 'video'} failed: ${esc(data.message || 'unknown error')}`, kind === 'reel');
             return;
         }
