@@ -1,4 +1,4 @@
-const APP_VERSION = 'shots-ui-6';
+const APP_VERSION = 'shots-ui-7-ig';
 
 // Report every browser-side step/error to the server log (and the console) so failures are never silent.
 function clientLog(level, message, detail) {
@@ -84,6 +84,8 @@ document.addEventListener('DOMContentLoaded', () => {
     let currentShotPrompts = [];
     let pollTimer = null;
     let chatHistory = [];
+    let currentReel = null;     // shortcode of the Instagram reel on screen, if any
+    let reelTimer = null;
 
     // ---------- helpers ----------
     // All model/OCR text goes through esc() before touching innerHTML.
@@ -120,6 +122,7 @@ document.addEventListener('DOMContentLoaded', () => {
             alert('Please select a valid MP4 or video file.');
             return;
         }
+        leaveReel();
         dropzonePrompt.classList.add('hidden');
         uploadProgress.classList.remove('hidden');
         uploadStatusText.textContent = `Uploading ${file.name}...`;
@@ -154,6 +157,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     removeVideoBtn.addEventListener('click', () => {
+        leaveReel();
         stopPolling();
         currentUploadedFilename = null;
         videoPlayer.pause();
@@ -176,6 +180,7 @@ document.addEventListener('DOMContentLoaded', () => {
     analyzeBtn.addEventListener('click', async () => {
         clientLog('info', 'analyze clicked', currentUploadedFilename);
         if (!currentUploadedFilename) return;
+        leaveReel(); // a manual re-run is an ordinary job from here on
 
         analyzeBtn.disabled = true;
         resetResults();
@@ -225,12 +230,21 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     async function pollJob(jobId) {
+        const reelAtStart = currentReel;
         try {
             const res = await fetch(`/api/analyze-shots/${jobId}`);
             const job = await res.json();
             if (!res.ok) throw new Error(job.detail || 'Lost the analysis job');
+            if (reelAtStart !== currentReel) return; // user switched reels meanwhile
             handleJob(job);
         } catch (err) {
+            if (reelAtStart !== currentReel) return;
+            if (currentReel) {
+                // The pipeline restarts a lost job by itself; ask it again shortly.
+                showProgress({ message: 'Reconnecting to the analysis…', current: 0, total: 0, elapsed_s: 0 });
+                scheduleReelRefresh(4000);
+                return;
+            }
             failAnalysis(err.message);
         }
     }
@@ -508,6 +522,200 @@ document.addEventListener('DOMContentLoaded', () => {
         navigator.clipboard.writeText(currentReportText);
         flashButton(copyReportBtn, '✓ Copied!');
     });
+
+    // ---------- 0. Instagram DM reels ----------
+    // The webhook pipeline downloads each reel sent by DM and runs it through /api/analyze-shots.
+    // This panel lists those reels; opening one shows its finished result, or follows the live job.
+    const igList = $('igList');
+    const igLive = $('igLive');
+    const IG_LIST_MS = 4000;
+    let knownReels = null;      // shortcodes seen so far; null until the first load
+    let reelRows = '';          // last rendered list, as JSON
+
+    const reelTime = (ts) => {
+        if (!ts) return '';
+        const d = new Date(String(ts).replace(' ', 'T') + 'Z');
+        return isNaN(d) ? ts : d.toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+    };
+    const reelProgressText = (r) => {
+        if (r.status === 'queued') return 'Queued: waiting for the previous reel to finish';
+        if (r.status === 'processing' && !r.message) return 'Downloading the reel from Instagram…';
+        return r.message || '';
+    };
+
+    function leaveReel() {
+        currentReel = null;
+        if (reelTimer) { clearTimeout(reelTimer); reelTimer = null; }
+        highlightReel();
+    }
+
+    function scheduleReelRefresh(ms) {
+        if (reelTimer) clearTimeout(reelTimer);
+        const sc = currentReel;
+        reelTimer = setTimeout(() => { if (currentReel === sc) openReel(sc, true); }, ms);
+    }
+
+    function highlightReel() {
+        igList.querySelectorAll('.ig-item').forEach((el) => el.classList.toggle('active', el.dataset.sc === currentReel));
+    }
+
+    function renderReelList(rows) {
+        const sig = JSON.stringify(rows);
+        if (sig === reelRows) return; // unchanged: keep the DOM so clicks never land on a replaced row
+        reelRows = sig;
+        if (!rows.length) {
+            igList.innerHTML = '<p class="ig-empty">No reels yet. Send a reel to the Instagram account by DM and it will appear here within a few seconds.</p>';
+            return;
+        }
+        igList.innerHTML = rows.map((r) => {
+            const sub = r.status === 'done'
+                ? [r.shots ? `${r.shots} shots` : '', r.duration ? `${r.duration}s` : '', reelTime(r.created_at)].filter(Boolean).join(' · ')
+                : r.status === 'failed' ? (r.message || 'Failed') : reelProgressText(r);
+            const thumb = r.thumb
+                ? `<img class="ig-thumb" src="${esc(r.thumb)}" alt="" loading="lazy">`
+                : '<span class="ig-thumb">🎞️</span>';
+            return `<button type="button" class="ig-item" data-sc="${esc(r.shortcode)}">
+                ${thumb}
+                <span class="ig-body">
+                    <span class="ig-title">${esc(r.shortcode)} <span class="ig-status ${esc(r.status)}">${esc(r.status)}</span></span>
+                    <span class="ig-sub" title="${esc(sub)}">${esc(sub)}</span>
+                </span>
+            </button>`;
+        }).join('');
+        igList.querySelectorAll('.ig-item').forEach((el) => el.addEventListener('click', () => openReel(el.dataset.sc)));
+        highlightReel();
+    }
+
+    async function refreshReelList() {
+        try {
+            const res = await fetch('/api/instagram/reels');
+            const rows = await res.json();
+            if (!res.ok) throw new Error(rows.detail || 'Could not load reels');
+            igLive.classList.remove('off');
+            igLive.textContent = '● live';
+            renderReelList(rows);
+
+            const codes = rows.map((r) => r.shortcode);
+            if (knownReels === null) {
+                knownReels = new Set(codes);
+                // First visit: open the newest reel so its analysis is on screen straight away.
+                if (rows.length && !currentUploadedFilename && !currentReel) openReel(rows[0].shortcode);
+            } else {
+                const fresh = rows.filter((r) => !knownReels.has(r.shortcode));
+                fresh.forEach((r) => knownReels.add(r.shortcode));
+                // A new reel arrived: follow it, unless the user is running their own upload.
+                const busyWithUpload = !currentReel && pollTimer;
+                if (fresh.length && !busyWithUpload) {
+                    clientLog('info', 'new instagram reel', fresh[0].shortcode);
+                    openReel(fresh[0].shortcode);
+                }
+            }
+        } catch (err) {
+            igLive.classList.add('off');
+            igLive.textContent = '● offline';
+            if (knownReels === null) igList.innerHTML = `<p class="ig-empty">${esc(err.message)}</p>`;
+        } finally {
+            setTimeout(refreshReelList, IG_LIST_MS);
+        }
+    }
+
+    function showReelVideo(data) {
+        const src = data.video_file ? `/uploads/${encodeURIComponent(data.video_file)}` : '';
+        if (videoPlayer.getAttribute('src') !== src) {
+            if (src) videoPlayer.src = src; else videoPlayer.removeAttribute('src');
+            videoPlayer.load();
+        }
+        currentUploadedFilename = data.video_file || null;
+        metaFileName.textContent = `Instagram reel ${data.shortcode}`;
+        metaFileSize.textContent = reelTime(data.created_at) || '-';
+        const dur = data.result && data.result.video ? data.result.video.duration_s : null;
+        metaDuration.textContent = dur ? `${dur} sec` : (data.video_file ? '…' : 'downloading…');
+        dropzone.classList.add('hidden');
+        videoPreviewContainer.classList.remove('hidden');
+        analyzeBtn.disabled = !data.video_file;
+    }
+
+    function showReelNotice(html, withRetry) {
+        progressBanner.classList.add('hidden');
+        warningBox.classList.remove('hidden', 'ok');
+        warningBox.innerHTML = html + (withRetry ? '<br><button type="button" class="btn btn-secondary btn-sm" id="reelRetryBtn">↻ Retry this reel</button>' : '');
+        const btn = document.getElementById('reelRetryBtn');
+        if (btn) btn.addEventListener('click', () => retryReel(currentReel));
+    }
+
+    async function retryReel(sc) {
+        if (!sc) return;
+        try {
+            const res = await fetch(`/api/instagram/reels/${encodeURIComponent(sc)}/retry`, { method: 'POST' });
+            const data = await res.json();
+            if (!res.ok) throw new Error(data.detail || 'Retry failed');
+            clientLog('info', 'reel retry', sc);
+            openReel(sc);
+        } catch (err) {
+            showReelNotice(`Retry failed: ${esc(err.message)}`, true);
+        }
+    }
+
+    // refresh=true: same reel, still waiting (no job yet); update the progress text only.
+    async function openReel(sc, refresh = false) {
+        if (!sc) return;
+        if (!refresh) {
+            stopPolling();
+            if (reelTimer) { clearTimeout(reelTimer); reelTimer = null; }
+        }
+        currentReel = sc;
+        highlightReel();
+        let data;
+        try {
+            const res = await fetch(`/api/instagram/reels/${encodeURIComponent(sc)}`);
+            data = await res.json();
+            if (!res.ok) throw new Error(data.detail || 'Could not load the reel');
+        } catch (err) {
+            if (currentReel !== sc) return;
+            emptyState.classList.add('hidden');
+            resultsContainer.classList.remove('hidden');
+            showReelNotice(`Could not load reel ${esc(sc)}: ${esc(err.message)}`, false);
+            scheduleReelRefresh(5000);
+            return;
+        }
+        if (currentReel !== sc) return;
+
+        showReelVideo(data);
+        emptyState.classList.add('hidden');
+        resultsContainer.classList.remove('hidden');
+
+        if (data.status === 'done' && data.result) {
+            resetResults();
+            handleJob({ status: 'done', job_id: data.job_id, shots: data.result.shots, result: data.result, cached: false });
+            if (!(data.result.warnings || []).length) setStatus('Instagram reel · Analysis Complete', '#34d399');
+            return;
+        }
+        if (data.status === 'done' && data.legacy) {
+            resetResults();
+            setStatus('Older analysis', '#fbbf24');
+            showReelNotice('This reel was analyzed before the shot-by-shot breakdown existed. Retry it to get the full shot analysis.', true);
+            return;
+        }
+        if (data.status === 'failed') {
+            resetResults();
+            setStatus('Error', '#f87171');
+            showReelNotice(`⚠️ This reel failed: ${esc(data.message || 'unknown error')}`, true);
+            return;
+        }
+        // queued / processing
+        setStatus('Analyzing Instagram reel…', '#fbbf24');
+        if (data.status === 'processing' && data.job_id) {
+            if (!refresh) resetResults();
+            showProgress({ message: reelProgressText(data), current: 0, total: 0, elapsed_s: 0 });
+            pollJob(data.job_id);
+            return;
+        }
+        if (!refresh) resetResults();
+        showProgress({ message: reelProgressText(data), current: 0, total: 0, elapsed_s: 0 });
+        scheduleReelRefresh(3000);
+    }
+
+    refreshReelList();
 
     // ---------- 4. chat follow-up ----------
     async function sendFollowupQuestion(questionText) {

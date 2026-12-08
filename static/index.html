@@ -7,7 +7,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/style.css?v=6">
+    <link rel="stylesheet" href="/static/style.css?v=7">
     <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
 </head>
 <body>
@@ -36,9 +36,20 @@
         <main class="main-grid">
             <!-- Left Column: Upload & Controls -->
             <section class="card glass-card upload-section">
-                <div class="card-header">
+                <!-- Reels sent to the Instagram account by DM; each one is analyzed automatically -->
+                <div class="ig-panel" id="igPanel">
+                    <div class="card-header">
+                        <h2><span class="step-num ig-num">📥</span> Instagram Reels <span class="ig-live" id="igLive" title="Checks for new reels every few seconds">● live</span></h2>
+                        <p>Send a reel by DM to the Instagram account and it shows up here and is analyzed automatically</p>
+                    </div>
+                    <div class="ig-list" id="igList">
+                        <p class="ig-empty">Loading reels…</p>
+                    </div>
+                </div>
+
+                <div class="card-header border-top">
                     <h2><span class="step-num">1</span> Upload MP4 Video</h2>
-                    <p>Select or drag & drop a video file for analysis</p>
+                    <p>Or select / drag & drop a video file for analysis</p>
                 </div>
 
                 <!-- Dropzone -->
@@ -197,6 +208,6 @@
     </div>
 
 
-    <script src="/static/app.js?v=6"></script>
+    <script src="/static/app.js?v=7"></script>
 </body>
 </html>
