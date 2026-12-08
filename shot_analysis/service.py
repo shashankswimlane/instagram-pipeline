@@ -90,8 +90,10 @@ def video_sha256(path: Path) -> str:
 class AnalysisService:
     """Runs one analysis at a time in a thread; identical videos are served from a cache."""
 
-    def __init__(self, pipeline_factory: Callable[[], Any], responses_dir: Path) -> None:
+    def __init__(self, pipeline_factory: Callable[[], Any], responses_dir: Path,
+                 on_finish: Optional[Callable[["Job"], None]] = None) -> None:
         self._factory = pipeline_factory
+        self._on_finish = on_finish
         self._dir = responses_dir
         self._jobs: dict[str, Job] = {}
         self._lock = threading.Lock()
@@ -119,6 +121,7 @@ class AnalysisService:
                 job.status, job.stage, job.message = "done", "done", "Loaded from cache"
                 job.finished_at = time.time()
                 logger.info("Job %s: cache HIT for %s (sha %s…), %d shots, no LLM calls", job.id, video_path.name, sha[:8], job.total)
+                self._notify(job)
                 return job
 
             logger.info("Job %s: cache %s for %s (sha %s…); starting pipeline", job.id, "BYPASSED" if force else "MISS", video_path.name, sha[:8])
@@ -154,6 +157,15 @@ class AnalysisService:
             job.status, job.error = "error", f"{type(exc).__name__}: {exc}"
         finally:
             job.finished_at = time.time()
+            self._notify(job)
+
+    def _notify(self, job: Job) -> None:
+        if self._on_finish is None:
+            return
+        try:
+            self._on_finish(job)
+        except Exception:  # history bookkeeping must never break an analysis
+            logger.exception("on_finish callback failed for job %s", job.id)
 
     def _evict(self) -> None:
         if len(self._jobs) > _MAX_JOBS:

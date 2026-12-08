@@ -23,3 +23,5 @@ logs/
 
 
 server.*.log
+saved_responses/history.json
+saved_responses/history/

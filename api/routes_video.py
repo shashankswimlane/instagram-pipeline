@@ -6,11 +6,12 @@ from fastapi.responses import FileResponse
 from config import UPLOADS_DIR
 from core import VideoProcessorService, GroqVisionService
 from schemas import VideoUploadResponse, VideoAnalysisResponse
+from . import history
 
 router = APIRouter(prefix="/api", tags=["Video Services"])
 
 @router.post("/upload-video", response_model=VideoUploadResponse)
-async def upload_video(file: UploadFile = File(...)):
+async def upload_video(file: UploadFile = File(...), source: str = Form("upload")):
     """Uploads an MP4 video file and returns duration, file size, and URL."""
     if not file.filename.lower().endswith(('.mp4', '.mov', '.avi', '.webm', '.mkv')):
         raise HTTPException(status_code=400, detail="Invalid file type. Upload a video (.mp4, .mov, .avi, .webm).")
@@ -27,6 +28,9 @@ async def upload_video(file: UploadFile = File(...)):
         raise HTTPException(status_code=500, detail=f"Failed to save video: {str(e)}")
 
     fps, frame_count, duration_sec = VideoProcessorService.get_video_metadata(file_path)
+    size_mb = round(len(contents) / (1024 * 1024), 2)
+    if source != "instagram":  # DM reels are tracked by the Instagram pipeline instead
+        history.add_upload(safe_name, file.filename, size_mb, duration_sec)
 
     return VideoUploadResponse(
         status="success",

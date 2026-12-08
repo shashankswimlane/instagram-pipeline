@@ -824,3 +824,10 @@ textarea:focus, select:focus {
 .ig-status.processing::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: 4px; border-radius: 50%; background: currentColor; animation: igPulse 1.2s ease-in-out infinite; vertical-align: middle; }
 @keyframes igPulse { 50% { opacity: 0.25; } }
 .notice .btn { margin-top: 0.6rem; }
+
+.ig-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ig-status.new { color: var(--text-secondary); }
+.ig-src { display: inline-block; font-size: 0.62rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; padding: 0 0.35rem; margin-right: 0.3rem; border-radius: 4px; vertical-align: 1px; }
+.ig-src.reel { color: #f9a8d4; background: rgba(236, 72, 153, 0.15); }
+.ig-src.upload { color: #a5b4fc; background: rgba(99, 102, 241, 0.18); }
+.ig-list { max-height: 420px; }

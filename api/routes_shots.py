@@ -18,6 +18,8 @@ from shot_analysis import Settings, ShotAnalysisPipeline
 from shot_analysis.config import ConfigError
 from shot_analysis.service import AnalysisService, Busy
 
+from . import history
+
 log = logging.getLogger("routes_shots")
 router = APIRouter(prefix="/api", tags=["Shot Analysis"])
 
@@ -39,7 +41,7 @@ def get_service() -> AnalysisService:
     global _service
     with _lock:
         if _service is None:
-            _service = AnalysisService(get_pipeline, RESPONSES_DIR)
+            _service = AnalysisService(get_pipeline, RESPONSES_DIR, on_finish=history.on_job_finished)
         return _service
 
 
@@ -62,6 +64,10 @@ def start_shot_analysis(
     except Busy as exc:
         raise HTTPException(status_code=429, detail=str(exc))
     log.info("Job %s: status=%s cached=%s", job.id, job.status, job.cached)
+    if job.status in ("queued", "running") and history.has(job.video):
+        history.set_job(job.video, job.id)
+        if job.status not in ("queued", "running"):  # finished in the meantime
+            history.on_job_finished(job)
     return job.snapshot()
 
 
