@@ -41,7 +41,8 @@ async def upload_video(file: UploadFile = File(...)):
 async def analyze_video(
     filename: str = Form(...),
     custom_prompt: Optional[str] = Form(None),
-    num_frames: int = Form(6)
+    num_frames: int = Form(6),
+    split_mode: str = Form("even")  # "even" = num_frames evenly spaced; "shots" = one keyframe per detected shot
 ):
     """Extracts keyframes and processes Groq Qwen Multimodal Vision analysis in 2-image batches."""
     video_path = UPLOADS_DIR / filename
@@ -49,7 +50,10 @@ async def analyze_video(
         raise HTTPException(status_code=404, detail="Video file does not exist.")
 
     try:
-        base64_frames, keyframe_web_paths, duration_sec = VideoProcessorService.extract_keyframes(video_path, num_frames)
+        if split_mode == "shots":
+            base64_frames, keyframe_web_paths, duration_sec = VideoProcessorService.extract_shot_keyframes(video_path)
+        else:
+            base64_frames, keyframe_web_paths, duration_sec = VideoProcessorService.extract_keyframes(video_path, num_frames)
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"Keyframe Extraction Error: {str(e)}")
 
