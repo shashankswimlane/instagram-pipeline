@@ -919,3 +919,51 @@ textarea:focus, select:focus {
     .result-tab { font-size: 0.76rem; padding: 0.5rem 0.3rem; }
     .result-hero { flex-direction: column; align-items: flex-start; }
 }
+
+/* ===== Pause / resume preprocessing ===== */
+.header-badges { flex-wrap: wrap; justify-content: flex-end; }
+.proc-ctl { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; padding: 0.3rem 0.35rem 0.3rem 0.75rem; border-radius: 999px; background: rgba(10, 14, 26, 0.7); border: 1px solid var(--card-border); }
+.proc-state { display: inline-flex; align-items: center; gap: 0.4rem; font-size: 0.8rem; font-weight: 700; color: var(--text-secondary); }
+.proc-state i { width: 9px; height: 9px; border-radius: 50%; background: currentColor; }
+.proc-state.running { color: #34d399; }
+.proc-state.running i { animation: igPulse 1.2s ease-in-out infinite; }
+.proc-state.pausing { color: #fbbf24; }
+.proc-state.pausing i { animation: igPulse 0.6s ease-in-out infinite; }
+.proc-state.paused { color: #fbbf24; }
+.proc-state.completed { color: #60a5fa; }
+.proc-state.idle { color: var(--text-muted); }
+.proc-btn { border-radius: 999px; white-space: nowrap; }
+.proc-btn.resume { background: linear-gradient(135deg, #10b981, #06b6d4); color: #fff; border-color: transparent; }
+.proc-detail { flex-basis: 100%; font-size: 0.72rem; color: var(--text-secondary); padding: 0 0.4rem 0.1rem 0; text-align: right; }
+.proc-detail:empty { display: none; }
+.progress-banner.paused { background: rgba(251, 191, 36, 0.08); border-color: rgba(251, 191, 36, 0.4); }
+.progress-banner.paused .progress-fill { background: #fbbf24; }
+
+/* ===== Full reel view ===== */
+.reel-view { border: 1px solid var(--card-border); border-radius: var(--radius-md); background: rgba(10, 14, 26, 0.55); padding: 0.9rem 1rem 1rem; }
+.reel-view-head { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap; margin-bottom: 0.8rem; }
+.reel-view-head h4 { font-family: 'Outfit', sans-serif; font-size: 1rem; font-weight: 700; }
+.reel-select-wrap { display: flex; align-items: center; gap: 0.5rem; font-size: 0.78rem; color: var(--text-secondary); flex: 1; justify-content: flex-end; min-width: 220px; }
+.reel-select-wrap select { max-width: 340px; flex: 1; background: rgba(2, 6, 23, 0.8); color: var(--text-primary); border: 1px solid var(--card-border); border-radius: var(--radius-sm); padding: 0.45rem 0.6rem; font: inherit; font-size: 0.84rem; cursor: pointer; }
+.reel-select-wrap select:focus { outline: none; border-color: var(--accent-cyan); }
+.reel-view-body { display: flex; gap: 1rem; align-items: stretch; }
+#fullPlayer { width: 240px; max-height: 430px; aspect-ratio: 9 / 16; flex: none; background: #000; border-radius: var(--radius-sm); object-fit: contain; }
+.now-playing { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.55rem; }
+.np-empty { margin: auto 0; font-size: 0.86rem; color: var(--text-secondary); line-height: 1.6; }
+.np-top { display: flex; justify-content: space-between; font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted); }
+.np-label { color: var(--accent-cyan); font-weight: 700; }
+.now-playing h5 { font-family: 'Outfit', sans-serif; font-size: 1.15rem; color: #c7d2fe; }
+.now-playing h5 span { font-family: 'Inter', sans-serif; font-size: 0.78rem; font-weight: 500; color: var(--text-secondary); margin-left: 0.4rem; }
+.np-text { font-size: 0.9rem; line-height: 1.6; color: #e2e8f0; }
+.now-playing .chip-row { margin: 0; }
+.np-strip { display: flex; gap: 2px; height: 12px; margin-top: auto; }
+.np-seg { border: 0; padding: 0; border-radius: 2px; background: rgba(255, 255, 255, 0.14); cursor: pointer; min-width: 3px; }
+.np-seg:hover { background: rgba(255, 255, 255, 0.35); }
+.np-seg.on { background: linear-gradient(90deg, var(--accent-primary), var(--accent-cyan)); }
+.np-actions { display: flex; gap: 0.4rem; flex-wrap: wrap; }
+.timeline-seg.playing { outline: 2px solid var(--accent-cyan); outline-offset: -2px; filter: brightness(1.25); }
+
+@media (max-width: 760px) {
+    .reel-view-body { flex-direction: column; }
+    #fullPlayer { width: 100%; max-height: 420px; }
+}

@@ -42,7 +42,20 @@ class Job:
     cached: bool = False
     started_at: float = field(default_factory=time.time)
     finished_at: Optional[float] = None
+    paused: bool = False  # True while the job is held at a step boundary
+    paused_at: Optional[float] = None
     _shot_done_at: list[float] = field(default_factory=list, repr=False)
+
+    def hold(self) -> None:
+        self.paused, self.paused_at = True, time.time()
+
+    def release(self) -> None:
+        # Shift the clock so elapsed time and the ETA ignore the time spent paused.
+        if self.paused_at is not None:
+            gap = time.time() - self.paused_at
+            self.started_at += gap
+            self._shot_done_at = [t + gap for t in self._shot_done_at]
+        self.paused, self.paused_at = False, None
 
     def apply(self, p: Progress) -> None:
         if p.stage != self.stage or p.shot is not None:
@@ -61,7 +74,7 @@ class Job:
         return int(per_shot * (self.total - done))
 
     def snapshot(self) -> dict[str, Any]:
-        end = self.finished_at or time.time()
+        end = self.finished_at or self.paused_at or time.time()
         return {
             "job_id": self.id,
             "video": self.video,
@@ -76,6 +89,7 @@ class Job:
             "shots": self.shots,
             "result": self.result,
             "error": self.error,
+            "paused": self.paused,
         }
 
 
@@ -97,6 +111,14 @@ class AnalysisService:
         self._dir = responses_dir
         self._jobs: dict[str, Job] = {}
         self._lock = threading.Lock()
+        # Pause/resume: jobs stop at the next step boundary (after the current shot) while
+        # _resume is clear. The flag is kept on disk so a restart stays paused.
+        self._state_path = responses_dir / "processing_state.json"
+        self._resume = threading.Event()
+        if self._load_paused():
+            logger.info("Processing starts PAUSED (saved state)")
+        else:
+            self._resume.set()
 
     # ------------------------------------------------------------------ public
 
@@ -132,12 +154,67 @@ class AnalysisService:
     def get(self, job_id: str) -> Optional[Job]:
         return self._jobs.get(job_id)
 
+    # ------------------------------------------------------------ pause/resume
+
+    @property
+    def paused(self) -> bool:
+        return not self._resume.is_set()
+
+    def pause(self) -> None:
+        self._resume.clear()
+        self._save_state()
+        logger.info("Processing PAUSE requested")
+
+    def resume(self) -> None:
+        self._resume.set()
+        self._save_state()
+        logger.info("Processing RESUMED")
+
+    def active_job(self) -> Optional[Job]:
+        return next((j for j in self._jobs.values() if j.status in ("queued", "running")), None)
+
+    def last_finished(self) -> Optional[Job]:
+        done = [j for j in self._jobs.values() if j.finished_at]
+        return max(done, key=lambda j: j.finished_at) if done else None
+
+    def _wait_if_paused(self, job: Job) -> None:
+        if self._resume.is_set():
+            return
+        job.hold()
+        self._save_state(job)
+        logger.info("Job %s: paused at [%s] %d/%d", job.id, job.stage, job.current, job.total)
+        self._resume.wait()
+        job.release()
+        logger.info("Job %s: resumed at [%s] %d/%d", job.id, job.stage, job.current, job.total)
+
+    def _load_paused(self) -> bool:
+        try:
+            return bool(json.loads(self._state_path.read_text(encoding="utf-8")).get("paused"))
+        except (OSError, ValueError):
+            return False
+
+    def _save_state(self, job: Optional[Job] = None) -> None:
+        job = job or self.active_job()
+        state = {"paused": self.paused, "saved_at": datetime.now().isoformat(timespec="seconds")}
+        if job is not None:
+            state["job"] = {"id": job.id, "video": job.video, "stage": job.stage,
+                            "current": job.current, "total": job.total, "message": job.message}
+        try:
+            self._state_path.write_text(json.dumps(state, indent=1), encoding="utf-8")
+        except OSError:
+            logger.warning("Could not save processing state")
+
     # ----------------------------------------------------------------- private
 
     def _run(self, job: Job, video_path: Path, frames_per_shot: int | None) -> None:
         try:
             pipeline = self._factory()
-            result = pipeline.run(video_path, frames_per_shot=frames_per_shot, on_progress=job.apply)
+
+            def progress(p: Progress) -> None:
+                job.apply(p)
+                self._wait_if_paused(job)
+
+            result = pipeline.run(video_path, frames_per_shot=frames_per_shot, on_progress=progress)
             payload = result.to_dict()
             payload["video"]["aspect_ratio"] = result.video.aspect_ratio
             payload["video"]["orientation"] = result.video.orientation

@@ -7,7 +7,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/style.css?v=9">
+    <link rel="stylesheet" href="/static/style.css?v=10">
     <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
 </head>
 <body>
@@ -30,6 +30,11 @@
             <div class="header-badges">
                 <span class="badge badge-primary">⚡ TransNetV2 + Groq Qwen Vision</span>
                 <span class="badge badge-outline" id="statusBadge">Ready</span>
+                <div class="proc-ctl" id="procCtl" title="Preprocessing of reels and uploads">
+                    <span class="proc-state idle" id="procState"><i></i><b id="procLabel">Idle</b></span>
+                    <button class="btn btn-secondary btn-sm proc-btn" id="procToggle" type="button">⏸ Pause Preprocessing</button>
+                    <span class="proc-detail" id="procDetail"></span>
+                </div>
             </div>
         </header>
 
@@ -152,6 +157,23 @@
                         <span class="hero-state" id="heroState"></span>
                     </div>
 
+                    <!-- The complete reel, with a selector for every video -->
+                    <div class="reel-view" id="reelView">
+                        <div class="reel-view-head">
+                            <h4>🎞️ Full reel</h4>
+                            <label class="reel-select-wrap">
+                                <span>Showing</span>
+                                <select id="reelSelect" aria-label="Choose a reel"></select>
+                            </label>
+                        </div>
+                        <div class="reel-view-body">
+                            <video id="fullPlayer" controls preload="metadata" playsinline></video>
+                            <div class="now-playing" id="nowPlaying">
+                                <p class="np-empty">Press play to watch the whole reel. The shot on screen is described here as it plays.</p>
+                            </div>
+                        </div>
+                    </div>
+
                     <!-- Live progress -->
                     <div class="progress-banner hidden" id="progressBanner">
                         <ol class="stepper" id="stepper">
@@ -254,6 +276,6 @@
     </div>
 
 
-    <script src="/static/app.js?v=9"></script>
+    <script src="/static/app.js?v=10"></script>
 </body>
 </html>

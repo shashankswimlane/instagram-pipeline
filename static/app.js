@@ -1,4 +1,4 @@
-const APP_VERSION = 'shots-ui-9-tabs';
+const APP_VERSION = 'shots-ui-10-pause';
 
 // Report every browser-side step/error to the server log (and the console) so failures are never silent.
 function clientLog(level, message, detail) {
@@ -143,6 +143,7 @@ document.addEventListener('DOMContentLoaded', () => {
             metaFileSize.textContent = `${data.file_size_mb} MB`;
             metaDuration.textContent = `${data.duration_seconds} sec`;
             videoPlayer.src = data.video_url;
+            setFullVideo(data.video_url);
 
             dropzone.classList.add('hidden');
             videoPreviewContainer.classList.remove('hidden');
@@ -339,6 +340,15 @@ document.addEventListener('DOMContentLoaded', () => {
         setHeroState('Analyzing…', 'busy');
         const total = job.total || 0;
         const done = job.current || 0;
+        progressBanner.classList.toggle('paused', !!job.paused);
+        if (job.paused) {
+            setHeroState('Paused', 'warn');
+            setStep(job.stage);
+            progressTitle.textContent = total && job.stage === 'shots' ? `Paused after shot ${done} of ${total}` : `Paused (${job.message || job.stage})`;
+            progressTime.textContent = `${fmtTime(job.elapsed_s || 0)} elapsed`;
+            progressSub.textContent = 'Progress is kept. Press ▶ Resume Preprocessing at the top to continue from this point.';
+            return;
+        }
         const stage = job.stage || (job.message && /cut|boundar/i.test(job.message) ? 'detect' : '');
         setStep(stage);
         // detect/audio are quick; shots are most of the work; the prompt is the last stretch
@@ -375,6 +385,8 @@ document.addEventListener('DOMContentLoaded', () => {
         currentChatContext = '';
         currentPromptText = '';
         currentShotPrompts = [];
+        currentShots = [];
+        renderNowPlaying(true);
         showTab('overview');
     }
 
@@ -395,6 +407,9 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         shotCount.textContent = String(shots.length);
         storyBox.classList.toggle('hidden', shots.length === 0);
+        const grew = shots.length !== currentShots.length;
+        currentShots = shots;
+        if (grew || finalResult) renderNowPlaying(true);
     }
 
     const shotThumb = (rep) => {
@@ -627,6 +642,150 @@ document.addEventListener('DOMContentLoaded', () => {
         return card;
     }
 
+    // ---------- full reel view (complete video + what is on screen now) ----------
+    const fullPlayer = $('fullPlayer');
+    const reelSelect = $('reelSelect');
+    const nowPlaying = $('nowPlaying');
+    let currentShots = [];
+    let npIndex = -1;
+
+    function setFullVideo(src) {
+        if ((fullPlayer.getAttribute('src') || '') === (src || '')) return;
+        fullPlayer.pause();
+        if (src) fullPlayer.src = src; else fullPlayer.removeAttribute('src');
+        fullPlayer.load();
+        npIndex = -1;
+    }
+
+    function shotAt(t) {
+        return currentShots.findIndex((rep) => t >= rep.shot.start_s && t < rep.shot.end_s + 0.001);
+    }
+
+    function renderNowPlaying(force) {
+        if (!currentShots.length) {
+            nowPlaying.innerHTML = `<p class="np-empty">${fullPlayer.getAttribute('src')
+                ? 'Press play to watch the whole reel. Shots are described here as they are analyzed.'
+                : 'The video is not available yet.'}</p>`;
+            npIndex = -1;
+            return;
+        }
+        const i = Math.max(0, shotAt(fullPlayer.currentTime || 0));
+        if (i === npIndex && !force) return;
+        npIndex = i;
+        const rep = currentShots[i];
+        const s = rep.shot;
+        const m = rep.measurements || {};
+        const strip = currentShots.map((r, k) =>
+            `<button type="button" class="np-seg${k === i ? ' on' : ''}" style="flex:${Math.max(r.shot.end_s - r.shot.start_s, 0.05)}" data-k="${k}" title="Shot ${r.shot.index}"></button>`).join('');
+        nowPlaying.innerHTML = `
+            <div class="np-top"><span class="np-label">On screen now</span><span class="np-count">Shot ${s.index} of ${currentShots.length}</span></div>
+            <h5>Shot ${s.index} <span>${s.start_s}s – ${s.end_s}s · ${(s.end_s - s.start_s).toFixed(1)}s</span></h5>
+            <p class="np-text">${esc(shotLine(rep))}</p>
+            <div class="chip-row">
+                ${m.motion ? `<span class="chip">🎥 ${esc(m.motion.label)}</span>` : ''}
+                ${m.visual ? `<span class="chip">🌡️ ${esc(m.visual.warmth)}</span>` : ''}
+            </div>
+            <div class="np-strip">${strip}</div>
+            <div class="np-actions">
+                <button type="button" class="btn btn-secondary btn-sm" id="npPrev">◀ Prev</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="npNext">Next ▶</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="npOpen">Open shot details</button>
+            </div>`;
+        nowPlaying.querySelectorAll('.np-seg').forEach((b) => b.addEventListener('click', () => seekShot(Number(b.dataset.k))));
+        $('npPrev').addEventListener('click', () => seekShot(Math.max(0, npIndex - 1)));
+        $('npNext').addEventListener('click', () => seekShot(Math.min(currentShots.length - 1, npIndex + 1)));
+        $('npOpen').addEventListener('click', () => openShot(s.index));
+        timeline.querySelectorAll('.timeline-seg').forEach((seg, k) => seg.classList.toggle('playing', k === i));
+    }
+
+    function seekShot(k) {
+        const rep = currentShots[k];
+        if (!rep) return;
+        fullPlayer.currentTime = rep.shot.start_s + 0.01;
+        renderNowPlaying(true);
+    }
+
+    fullPlayer.addEventListener('timeupdate', () => renderNowPlaying(false));
+    fullPlayer.addEventListener('seeked', () => renderNowPlaying(true));
+    fullPlayer.addEventListener('loadedmetadata', () => renderNowPlaying(true));
+
+    // Every video in the history, so the full reel can be switched from here too.
+    function fillReelSelect(rows) {
+        const opts = rows.map((r) => {
+            const key = `${r.kind}:${r.id}`;
+            const icon = r.kind === 'reel' ? '📥' : '⬆️';
+            const extra = r.status === 'done' && r.shots ? ` · ${r.shots} shots` : r.status === 'new' ? ' · not analyzed' : ` · ${r.status}`;
+            return `<option value="${esc(key)}">${icon} ${esc(r.title)}${esc(extra)}</option>`;
+        });
+        reelSelect.innerHTML = opts.join('');
+        syncReelSelect();
+    }
+    function syncReelSelect() {
+        const has_ = [...reelSelect.options].some((o) => o.value === currentReel);
+        if (!has_ && currentReel === null && currentUploadedFilename) {
+            reelSelect.insertAdjacentHTML('afterbegin', '<option value="" data-tmp="1">⬆️ Current upload</option>');
+        }
+        reelSelect.querySelectorAll('option[data-tmp]').forEach((o) => { if (currentReel !== null) o.remove(); });
+        reelSelect.value = has_ ? currentReel : '';
+    }
+    reelSelect.addEventListener('change', () => { if (reelSelect.value) openReel(reelSelect.value); });
+
+    // ---------- pause / resume preprocessing ----------
+    const procState = $('procState');
+    const procLabel = $('procLabel');
+    const procToggle = $('procToggle');
+    const procDetail = $('procDetail');
+    const PROC_MS = 2000;
+    let procPaused = false;
+    let procBusy = false;
+
+    function renderProc(st) {
+        procPaused = !!st.paused;
+        procLabel.textContent = st.label;
+        procState.className = `proc-state ${st.state}`;
+        procToggle.textContent = procPaused ? '▶ Resume Preprocessing' : '⏸ Pause Preprocessing';
+        procToggle.classList.toggle('resume', procPaused);
+        const parts = [];
+        const j = st.job;
+        if (j) {
+            const where = j.stage === 'shots' && j.total ? `shot ${Math.min(j.current + (j.paused ? 0 : 1), j.total)} of ${j.total}`
+                : j.stage === 'detect' ? 'finding cuts' : j.stage === 'audio' ? 'audio' : j.stage === 'synthesis' ? 'writing prompt' : j.stage;
+            const name = j.video.replace(/^video_\d{8}_\d{6}_/, '').replace(/\.\w+$/, '');
+            parts.push(j.paused ? `Paused at ${where} · ${name}` : st.state === 'pausing' ? `Finishing ${where}, then pausing` : `${name} · ${where}`);
+        }
+        const waiting = (st.queue || []).filter((q) => !j || !j.video.includes(q.shortcode)).length;
+        if (waiting) parts.push(`${waiting} reel${waiting > 1 ? 's' : ''} waiting`);
+        procDetail.textContent = parts.join(' · ');
+    }
+
+    async function refreshProc() {
+        try {
+            const res = await fetch('/api/processing');
+            if (res.ok) renderProc(await res.json());
+        } catch (_) { /* server restarting; try again */ }
+        finally { setTimeout(refreshProc, PROC_MS); }
+    }
+
+    procToggle.addEventListener('click', async () => {
+        if (procBusy) return;
+        procBusy = true;
+        procToggle.disabled = true;
+        try {
+            const res = await fetch(`/api/processing/${procPaused ? 'resume' : 'pause'}`, { method: 'POST' });
+            const st = await res.json();
+            if (!res.ok) throw new Error(st.detail || 'Request failed');
+            clientLog('info', `processing ${st.paused ? 'paused' : 'resumed'}`);
+            renderProc(st);
+        } catch (err) {
+            showUiError(`Could not change preprocessing: ${err.message}`);
+        } finally {
+            procBusy = false;
+            procToggle.disabled = false;
+        }
+    });
+
+    refreshProc();
+
     // Tabs switch between the structured JSON and each model's phrasing; Copy copies what is shown.
     function wirePromptViewer(card, sp, models) {
         const body = card.querySelector('.vp-body');
@@ -646,19 +805,20 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Play just this shot in the preview player.
     function playShot(start, end) {
-        videoPlayer.currentTime = start;
-        videoPlayer.play();
+        const player = fullPlayer.getAttribute('src') ? fullPlayer : videoPlayer;
+        player.currentTime = start;
+        player.play();
         const stopAt = () => {
-            if (videoPlayer.currentTime >= end - 0.03) {
-                videoPlayer.pause();
-                videoPlayer.removeEventListener('timeupdate', stopAt);
+            if (player.currentTime >= end - 0.03) {
+                player.pause();
+                player.removeEventListener('timeupdate', stopAt);
             }
         };
-        videoPlayer.addEventListener('timeupdate', stopAt);
-        // The player is pinned beside the results on wide screens; only scroll when it is off-screen.
-        const box = videoPreviewContainer.getBoundingClientRect();
+        player.addEventListener('timeupdate', stopAt);
+        // Only scroll when the player is off-screen.
+        const box = player.getBoundingClientRect();
         if (box.top < 0 || box.bottom > window.innerHeight) {
-            videoPreviewContainer.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            player.scrollIntoView({ behavior: 'smooth', block: 'center' });
         }
     }
 
@@ -725,12 +885,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function highlightReel() {
         igList.querySelectorAll('.ig-item').forEach((el) => el.classList.toggle('active', el.dataset.key === currentReel));
+        syncReelSelect();
     }
 
     function renderReelList(rows) {
         const sig = JSON.stringify(rows);
         if (sig === reelRows) return; // unchanged: keep the DOM so clicks never land on a replaced row
         reelRows = sig;
+        fillReelSelect(rows);
         if (!rows.length) {
             igList.innerHTML = '<p class="ig-empty">No videos yet. Send a reel to the Instagram account by DM, or upload a video below.</p>';
             return;
@@ -803,6 +965,7 @@ document.addEventListener('DOMContentLoaded', () => {
             videoPlayer.load();
         }
         currentUploadedFilename = data.video_file || null;
+        setFullVideo(src);
         metaFileName.textContent = data.kind === 'upload' ? data.title : `Instagram reel ${data.shortcode}`;
         metaFileSize.textContent = reelTime(data.created_at) || '-';
         const dur = data.result && data.result.video ? data.result.video.duration_s : null;
@@ -869,10 +1032,15 @@ document.addEventListener('DOMContentLoaded', () => {
         setHero(kind === 'reel' ? 'Instagram reel' : 'Upload', kind === 'reel' ? data.shortcode : data.title,
             reelTime(data.created_at) ? `Received ${reelTime(data.created_at)}` : '');
 
-        if (data.status === 'done' && data.result) {
+        if ((data.status === 'done' || data.status === 'failed') && data.result) {
             resetResults();
             handleJob({ status: 'done', job_id: data.job_id, shots: data.result.shots, result: data.result, cached: false });
             if (!(data.result.warnings || []).length) setStatus(kind === 'reel' ? 'Instagram reel · Analysis Complete' : 'Analysis Complete', '#34d399');
+            if (data.status === 'failed') {   // the latest re-run stopped; the earlier result is still valid
+                setHeroState('Last re-run stopped', 'warn');
+                warningBox.classList.remove('hidden', 'ok');
+                warningBox.insertAdjacentHTML('beforeend', `${warningBox.innerHTML ? '<br>' : ''}⚠️ The latest re-run did not finish (${esc(data.message || 'stopped')}). Showing the earlier analysis.`);
+            }
             if (kind === 'upload' && data.message) {   // an earlier result is shown, but the latest re-run did not finish
                 warningBox.classList.remove('hidden', 'ok');
                 warningBox.insertAdjacentHTML('beforeend', `${warningBox.innerHTML ? '<br>' : ''}⚠️ ${esc(data.message)}`);
