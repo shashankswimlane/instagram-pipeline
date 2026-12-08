@@ -1,0 +1,129 @@
+<title>Shot Size &amp; Angle Prompts</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;700;800&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: contact-sheet grid of frames, each frame captioned with its slate number and copyable prompt */
+:root {
+  --bg: #111614; --surface: #171d1b; --line: #2a3330; --fg: #e9efec; --muted: #8f9c97;
+  --accent: #b6dcc6; --accent-ink: #10201a; --code-bg: #0d1110;
+  --display: "Archivo", "Helvetica Neue", Arial, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace;
+  color-scheme: dark;
+}
+@media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) {
+  --bg: #f3f5f4; --surface: #ffffff; --line: #d6ddda; --fg: #15201c; --muted: #5d6b66;
+  --accent: #2f6f52; --accent-ink: #ffffff; --code-bg: #eef2f0; color-scheme: light } }
+:root[data-theme="light"] {
+  --bg: #f3f5f4; --surface: #ffffff; --line: #d6ddda; --fg: #15201c; --muted: #5d6b66;
+  --accent: #2f6f52; --accent-ink: #ffffff; --code-bg: #eef2f0; color-scheme: light }
+* { box-sizing: border-box }
+body { background: var(--bg); color: var(--fg); font-family: var(--display); margin: 0 }
+.wrap { max-width: 1200px; margin: 0 auto; padding: 40px 16px 64px }
+h1 { font-size: clamp(1.9rem, 4vw, 2.6rem); font-weight: 800; letter-spacing: -0.02em; margin: 0 0 8px; text-wrap: balance }
+.sub { color: var(--muted); margin: 0 0 24px; font-size: 0.95rem }
+.search { width: 100%; padding: 13px 14px; border-radius: 10px; border: 1px solid var(--line);
+  background: var(--surface); color: var(--fg); font: inherit; font-size: 0.95rem }
+.search:focus-visible, button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 18px }
+.chip { border: 1px solid var(--line); background: var(--surface); color: var(--fg); border-radius: 999px;
+  padding: 7px 13px; font: 500 0.82rem var(--display); cursor: pointer }
+.chip[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent) }
+.count { color: var(--muted); font: 0.8rem var(--mono); margin-bottom: 14px }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 16px }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; overflow: hidden;
+  display: flex; flex-direction: column; min-width: 0 }
+.card img { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: cover; background: var(--code-bg);
+  border-bottom: 2px solid var(--accent) }
+.body { padding: 14px 14px 16px; display: flex; flex-direction: column; gap: 10px; flex: 1 }
+.meta { display: flex; justify-content: space-between; font: 500 0.72rem var(--mono); letter-spacing: 0.08em;
+  text-transform: uppercase; color: var(--muted) }
+.meta .tag { color: var(--accent) }
+h2 { margin: 0; font-size: 1.2rem; font-weight: 700 }
+.prompt { background: var(--code-bg); border: 1px solid var(--line); border-left: 3px solid var(--accent);
+  border-radius: 8px; padding: 10px 12px; margin: 0; font: 0.8rem/1.55 var(--mono); white-space: pre-wrap;
+  overflow-wrap: anywhere; flex: 1 }
+.actions { display: flex; gap: 8px }
+.btn { border: 1px solid var(--line); background: transparent; color: var(--fg); border-radius: 8px;
+  padding: 7px 12px; font: 500 0.8rem var(--display); cursor: pointer; text-decoration: none }
+.btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent) }
+.empty { color: var(--muted); padding: 32px 0 }
+@media (prefers-reduced-motion: no-preference) { .chip, .btn { transition: background .15s, color .15s } }
+</style>
+
+<div class="wrap">
+  <h1>Shot Size &amp; Camera Angle Prompts</h1>
+  <p class="sub">19 shots. Look at the framing, then copy the prompt.</p>
+  <input id="q" class="search" type="search" placeholder="Search shots…" aria-label="Search shots">
+  <div class="chips" id="chips"></div>
+  <div class="count" id="count"></div>
+  <div class="grid" id="grid"></div>
+  <p class="empty" id="empty" hidden>No shots match that search.</p>
+</div>
+
+<script>
+const SHOTS = [
+ ["size","01-ews","Extreme Wide Shot (EWS)","Extreme wide shot. Camera: wide landscape view, tiny distant subject framed against an expansive environment, high spatial scale, deep depth of field."],
+ ["size","02-ws","Wide Shot (WS)","Wide shot. Camera: full scene framing, character fully visible from head to toe within their surroundings, balanced environment composition."],
+ ["size","03-fs","Full Shot (FS)","Full shot. Camera: head-to-toe framing of the subject filling the frame vertically, clear body language and posture, subject grounded in environment."],
+ ["size","04-mws","Medium Wide Shot (MWS)","Medium wide shot (3/4 shot). Camera: framing the subject from the knees up, capturing natural body gestures and immediate surroundings."],
+ ["size","05-cowboy","Cowboy Shot","Cowboy shot (American shot). Camera: framing from mid-thigh up, hip-level focal focus, action-ready stance, cinematic western framing."],
+ ["size","06-ms","Medium Shot (MS)","Medium shot. Camera: waist-up composition, neutral subject framing, natural dialogue perspective, balanced focal depth."],
+ ["size","07-mcu","Medium Close-Up (MCU)","Medium close-up shot. Camera: framed from the chest up, clear facial expressions and subtle shoulder movements, gentle background separation."],
+ ["size","08-cu","Close-Up (CU)","Close-up shot. Camera: framing subject from collarbone to top of head, tight framing on facial emotions, shallow depth of field, sharp eyes."],
+ ["size","09-ecu","Extreme Close-Up (ECU)","Extreme close-up shot (ECU). Camera: tight macro focus on specific facial details, eyes filling the screen, micro-textures in sharp focus."],
+ ["size","10-establishing","Establishing Shot","Establishing shot. Camera: wide geographic landscape, setting the location and atmospheric mood of the scene, slow cinematic forward drift."],
+ ["size","11-insert","Insert Shot","Insert shot. Camera: isolated tight close-up focused entirely on a specific prop or hand detail, narrative focal point, sharp foreground focus."],
+ ["angle","12-eye","Eye Level","Eye-level angle. Camera: level with subject's eyeline, neutral cinematic perspective, natural human height, zero tilt."],
+ ["angle","13-low","Low Angle","Low angle shot. Camera: positioned below subject pointing upward, making the subject appear imposing, authoritative, and dominant against the sky."],
+ ["angle","14-high","High Angle","High angle shot. Camera: elevated above subject looking down at a 45-degree angle, subject appears vulnerable, emphasizing spatial ground context."],
+ ["angle","15-overhead","Overhead / Bird's-Eye","Overhead camera angle (top-down / bird's-eye view). Camera: 90-degree downward angle directly above subject, geometric composition, flat lay perspective."],
+ ["angle","16-ground","Ground Level / Worm's-Eye","Ground-level angle (worm's-eye view). Camera: resting directly on the ground surface pointing forward and slightly up, intense ground texture foreground."],
+ ["angle","17-dutch","Dutch Angle","Dutch angle shot (canted angle). Camera: tilted sideways along the Z-axis, diagonal horizon line, off-kilter framing conveying tension and psychological unease."],
+ ["angle","18-ots","Over-the-Shoulder (OTS)","Over-the-shoulder shot (OTS). Camera: positioned behind one character's shoulder and upper back (soft focus), framing the facing subject clearly in conversation."],
+ ["angle","19-pov","Point of View (POV)","First-person POV shot. Camera: subjective eye-level view through the protagonist's perspective, natural handheld breathing motion, hands visible interacting with the frame."]
+];
+const CATS = { all: "All", size: "Shot Sizes", angle: "Camera Angles" };
+let cat = "all";
+const $ = id => document.getElementById(id);
+const esc = s => s.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+
+$("chips").innerHTML = Object.entries(CATS).map(([k, v]) =>
+  `<button class="chip" data-cat="${k}" aria-pressed="${k === cat}">${v}</button>`).join("");
+$("chips").addEventListener("click", e => {
+  const b = e.target.closest(".chip"); if (!b) return;
+  cat = b.dataset.cat;
+  document.querySelectorAll(".chip").forEach(c => c.setAttribute("aria-pressed", c.dataset.cat === cat));
+  render();
+});
+$("q").addEventListener("input", render);
+
+function render() {
+  const q = $("q").value.trim().toLowerCase();
+  const list = SHOTS.map((s, i) => [i, ...s]).filter(([, c, , name, prompt]) =>
+    (cat === "all" || c === cat) && (!q || (name + " " + prompt).toLowerCase().includes(q)));
+  $("count").textContent = `${list.length} shots`;
+  $("empty").hidden = list.length > 0;
+  $("grid").innerHTML = list.map(([i, c, file, name, prompt]) => `
+    <article class="card">
+      <img src="img/${file}.jpg" alt="${esc(name)} example frame" loading="lazy" width="1024" height="576">
+      <div class="body">
+        <div class="meta"><span>Shot ${String(i + 1).padStart(2, "0")}</span><span class="tag">${c === "size" ? "Shot size" : "Camera angle"}</span></div>
+        <h2>${esc(name)}</h2>
+        <p class="prompt" id="p${i}">${esc(prompt)}</p>
+        <div class="actions">
+          <button class="btn primary" data-copy="${i}">Copy prompt</button>
+          <a class="btn" href="img/${file}.jpg" target="_blank" rel="noopener">Open image ↗</a>
+        </div>
+      </div>
+    </article>`).join("");
+}
+$("grid").addEventListener("click", async e => {
+  const b = e.target.closest("[data-copy]"); if (!b) return;
+  const text = SHOTS[+b.dataset.copy][3];
+  try { await navigator.clipboard.writeText(text); b.textContent = "Copied"; }
+  catch { const r = document.createRange(); r.selectNodeContents($("p" + b.dataset.copy));
+    const s = getSelection(); s.removeAllRanges(); s.addRange(r); b.textContent = "Selected, press ⌘C"; }
+  setTimeout(() => b.textContent = "Copy prompt", 1600);
+});
+render();
+</script>

@@ -1,9 +1,23 @@
+import logging
+
 from fastapi import FastAPI, HTTPException
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, JSONResponse
 
 from config import BASE_DIR, STATIC_DIR, UPLOADS_DIR
 from api import api_router
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+
+
+class NoCacheStaticFiles(StaticFiles):
+    """Browsers must revalidate static files, so a code change is never hidden by a stale cached copy."""
+
+    def file_response(self, *args, **kwargs):
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
 
 app = FastAPI(
     title="Groq AI Video Intelligence Studio",
@@ -15,12 +29,12 @@ app = FastAPI(
 app.include_router(api_router)
 
 # Mount Static Files & Video Uploads
-app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+app.mount("/static", NoCacheStaticFiles(directory=STATIC_DIR), name="static")
 
 @app.get("/")
 async def serve_index():
     """Serves the main application web interface."""
-    return FileResponse(STATIC_DIR / "index.html")
+    return FileResponse(STATIC_DIR / "index.html", headers={"Cache-Control": "no-store"})
 
 @app.get("/uploads/{filename}")
 async def serve_uploaded_video(filename: str):

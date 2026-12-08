@@ -8,8 +8,16 @@ __pycache__/
 *.webm
 uploads/
 test_scratch/
-saved_responses/
 static/keyframes/*
 !static/keyframes/.gitkeep
+saved_responses/*
+!saved_responses/.gitkeep
+output_videos/
+.env.*
+!.env.example
+venv/
+.pytest_cache/
+logs/
+*.bak_*
 
 

@@ -1,0 +1,186 @@
+"""Background job execution and result caching for shot analysis."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import threading
+import time
+import uuid
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Callable, Optional
+
+from .errors import VideoAnalysisError
+from .models import Progress
+from .report import render_markdown
+
+logger = logging.getLogger(__name__)
+
+_MAX_JOBS = 20
+
+
+class Busy(RuntimeError):
+    """Another analysis is already running."""
+
+
+@dataclass
+class Job:
+    id: str
+    video: str
+    sha: str
+    status: str = "queued"  # queued | running | done | error
+    stage: str = "queued"
+    message: str = "Queued"
+    current: int = 0
+    total: int = 0
+    shots: list[dict[str, Any]] = field(default_factory=list)
+    result: Optional[dict[str, Any]] = None
+    error: Optional[str] = None
+    cached: bool = False
+    started_at: float = field(default_factory=time.time)
+    finished_at: Optional[float] = None
+    _shot_done_at: list[float] = field(default_factory=list, repr=False)
+
+    def apply(self, p: Progress) -> None:
+        if p.stage != self.stage or p.shot is not None:
+            logger.info("Job %s: [%s] %s (%d/%d, %.0fs elapsed)", self.id, p.stage, p.message, p.current, p.total, time.time() - self.started_at)
+        self.stage, self.message, self.current, self.total = p.stage, p.message, p.current, p.total
+        if p.shot is not None:
+            self.shots.append(p.shot)
+            self._shot_done_at.append(time.time())
+
+    def eta_seconds(self) -> Optional[int]:
+        """Estimate from the average time per finished shot; None until two shots are done."""
+        done = len(self._shot_done_at)
+        if self.status != "running" or self.total <= 0 or done < 2:
+            return None
+        per_shot = (self._shot_done_at[-1] - self._shot_done_at[0]) / (done - 1)
+        return int(per_shot * (self.total - done))
+
+    def snapshot(self) -> dict[str, Any]:
+        end = self.finished_at or time.time()
+        return {
+            "job_id": self.id,
+            "video": self.video,
+            "status": self.status,
+            "stage": self.stage,
+            "message": self.message,
+            "current": self.current,
+            "total": self.total,
+            "cached": self.cached,
+            "elapsed_s": int(end - self.started_at),
+            "eta_s": self.eta_seconds(),
+            "shots": self.shots,
+            "result": self.result,
+            "error": self.error,
+        }
+
+
+def video_sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+class AnalysisService:
+    """Runs one analysis at a time in a thread; identical videos are served from a cache."""
+
+    def __init__(self, pipeline_factory: Callable[[], Any], responses_dir: Path) -> None:
+        self._factory = pipeline_factory
+        self._dir = responses_dir
+        self._jobs: dict[str, Job] = {}
+        self._lock = threading.Lock()
+
+    # ------------------------------------------------------------------ public
+
+    def submit(self, video_path: Path, frames_per_shot: int | None = None, force: bool = False) -> Job:
+        sha = video_sha256(video_path)
+        with self._lock:
+            running = next((j for j in self._jobs.values() if j.status in ("queued", "running")), None)
+            if running is not None:
+                if running.sha == sha:
+                    return running
+                raise Busy("Another analysis is already running. Wait for it to finish.")
+
+            job = Job(id=uuid.uuid4().hex[:12], video=video_path.name, sha=sha)
+            self._jobs[job.id] = job
+            self._evict()
+
+            cached = None if force else self._load_cache(sha)
+            if cached is not None:
+                job.result, job.cached = cached, True
+                job.shots = cached["shots"]
+                job.total = job.current = len(cached["shots"])
+                job.status, job.stage, job.message = "done", "done", "Loaded from cache"
+                job.finished_at = time.time()
+                logger.info("Job %s: cache HIT for %s (sha %s…), %d shots, no LLM calls", job.id, video_path.name, sha[:8], job.total)
+                return job
+
+            logger.info("Job %s: cache %s for %s (sha %s…); starting pipeline", job.id, "BYPASSED" if force else "MISS", video_path.name, sha[:8])
+            job.status = "running"
+            threading.Thread(target=self._run, args=(job, video_path, frames_per_shot), daemon=True).start()
+            return job
+
+    def get(self, job_id: str) -> Optional[Job]:
+        return self._jobs.get(job_id)
+
+    # ----------------------------------------------------------------- private
+
+    def _run(self, job: Job, video_path: Path, frames_per_shot: int | None) -> None:
+        try:
+            pipeline = self._factory()
+            result = pipeline.run(video_path, frames_per_shot=frames_per_shot, on_progress=job.apply)
+            payload = result.to_dict()
+            payload["video"]["aspect_ratio"] = result.video.aspect_ratio
+            payload["video"]["orientation"] = result.video.orientation
+            payload["report_markdown"] = render_markdown(payload)
+            payload["chat_context"] = render_markdown(payload, include_prompt=False)
+            self._save(payload, job.sha)
+            job.result = payload
+            job.shots = payload["shots"]
+            job.status, job.stage, job.message = "done", "done", "Analysis complete"
+            logger.info("Job %s: DONE in %.0fs, %d shots, warnings=%s, prompt=%s chars",
+                        job.id, time.time() - job.started_at, len(payload["shots"]), payload["warnings"], len(payload["recreation_prompt"]))
+        except VideoAnalysisError as exc:
+            logger.error("Job %s: failed: %s", job.id, exc)
+            job.status, job.error = "error", str(exc)
+        except Exception as exc:  # surface any failure to the UI instead of dying silently
+            logger.exception("Shot analysis job %s failed", job.id)
+            job.status, job.error = "error", f"{type(exc).__name__}: {exc}"
+        finally:
+            job.finished_at = time.time()
+
+    def _evict(self) -> None:
+        if len(self._jobs) > _MAX_JOBS:
+            finished = sorted((j for j in self._jobs.values() if j.status in ("done", "error")), key=lambda j: j.started_at)
+            for old in finished[: len(self._jobs) - _MAX_JOBS]:
+                self._jobs.pop(old.id, None)
+
+    def _cache_path(self, sha: str) -> Path:
+        return self._dir / f"shots_cache_{sha[:16]}.json"
+
+    def _load_cache(self, sha: str) -> Optional[dict[str, Any]]:
+        path = self._cache_path(sha)
+        if not path.is_file():
+            return None
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            data["report_markdown"] = render_markdown(data)
+            data["chat_context"] = render_markdown(data, include_prompt=False)
+            return data
+        except (OSError, ValueError, KeyError):
+            logger.warning("Ignoring unreadable cache file %s", path.name)
+            return None
+
+    def _save(self, payload: dict[str, Any], sha: str) -> None:
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        text = json.dumps(payload, indent=2, ensure_ascii=False)
+        (self._dir / f"shots_{stamp}.json").write_text(text, encoding="utf-8")
+        # Only complete, warning-free results are reusable; partial ones would hide a retry.
+        if payload.get("recreation_prompt") and not payload.get("warnings"):
+            self._cache_path(sha).write_text(text, encoding="utf-8")

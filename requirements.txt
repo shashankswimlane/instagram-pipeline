@@ -1,12 +1,23 @@
-groq
-python-dotenv
-replicate
-requests
+# Web app
 fastapi
 uvicorn
 python-multipart
+python-dotenv
+pydantic>=2
+requests
+
+# LLM / vision
+groq
+replicate
+
+# Shot-analysis pipeline
+numpy
 opencv-python-headless
-pillow
+torch
+transnetv2-pytorch
+easyocr
+librosa
+imageio-ffmpeg
 
-
-
+# Dev
+pytest

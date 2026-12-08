@@ -7,10 +7,11 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/style.css">
+    <link rel="stylesheet" href="/static/style.css?v=6">
     <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
 </head>
 <body>
+    <div class="ui-error hidden" id="uiError" role="alert"></div>
     <div class="app-background">
         <div class="glow-orb orb-1"></div>
         <div class="glow-orb orb-2"></div>
@@ -23,11 +24,11 @@
                 <div class="brand-icon">⚡</div>
                 <div class="brand-text">
                     <h1>Groq <span>Video AI</span></h1>
-                    <p class="subtitle">Multimodal Keyframe Analysis & LLM Scene Understanding</p>
+                    <p class="subtitle">Shot-by-shot cinematic breakdown &amp; video recreation prompts</p>
                 </div>
             </div>
             <div class="header-badges">
-                <span class="badge badge-primary">⚡ Powered by Groq Llama 3.2 Vision</span>
+                <span class="badge badge-primary">⚡ TransNetV2 + Groq Qwen Vision</span>
                 <span class="badge badge-outline" id="statusBadge">Ready</span>
             </div>
         </header>
@@ -89,121 +90,105 @@
                         <h2><span class="step-num">2</span> Analysis Settings</h2>
                     </div>
 
-                    <div class="form-group">
-                        <label>Quick Presets</label>
-                        <div class="preset-pills">
-                            <button class="preset-btn active" data-prompt="Provide an exhaustive shot-by-shot timeline breakdown for the ENTIRE video. Cover every scene transition, timestamp, action sequence, character movement, camera angle, and audio atmosphere.">🔥 Exhaustive Full Video Timeline</button>
-                            <button class="preset-btn" data-prompt="Identify all key objects, people, wardrobe details, text/graphics, and environment settings across the entire video.">🔍 Objects & Visual Assets</button>
-                            <button class="preset-btn" data-prompt="Describe the camera movements, shot framing, lighting color palette, and visual mood across all keyframes.">📹 Camera & Lighting Analysis</button>
-                        </div>
-                    </div>
+                    <p class="settings-note">
+                        Every real shot (one continuous take between cuts) is detected automatically, then
+                        measured and described on its own: camera, lighting, jewellery, on-screen text and audio.
+                    </p>
 
                     <div class="form-group">
-                        <label for="customPrompt">Custom Prompt / Questions for Groq Vision</label>
-                        <textarea id="customPrompt" rows="3" placeholder="Ask Groq anything about this video (e.g., 'Give me a second-by-second breakdown of the entire video')..."></textarea>
+                        <label for="framesPerShot">Frames shown to the vision model per shot</label>
+                        <select id="framesPerShot">
+                            <option value="2">2 frames (faster, fewer tokens)</option>
+                            <option value="3" selected>3 frames (start / middle / end)</option>
+                            <option value="4">4 frames (more detail)</option>
+                        </select>
                     </div>
 
-                    <div class="form-group row-group">
-                        <div>
-                            <label for="numFramesSelect">Keyframe Sampling Density</label>
-                            <select id="numFramesSelect">
-                                <option value="-1" selected>⚡ Adaptive (1 Frame / Sec - Full Video)</option>
-                                <option value="12">12 Keyframes (High Density)</option>
-                                <option value="20">20 Keyframes (Ultra Density)</option>
-                                <option value="30">30 Keyframes (Deep Detail)</option>
-                                <option value="50">50 Keyframes (Maximum Precision)</option>
-                            </select>
-                        </div>
+                    <label class="check-row">
+                        <input type="checkbox" id="forceRerun">
+                        <span>Re-analyze even if this exact video was analyzed before</span>
+                    </label>
 
-                        <button class="btn btn-primary btn-large glow-btn" id="analyzeBtn" disabled>
-                            <span>⚡ Analyze Full Video with Groq</span>
-                        </button>
-                    </div>
+                    <button class="btn btn-primary btn-large glow-btn btn-block" id="analyzeBtn" disabled>
+                        <span>🎬 Analyze Shots</span>
+                    </button>
+                    <p class="settings-note small">On Groq's free tier a shot takes about a minute, so long videos take a while. Progress is shown live.</p>
 
                 </div>
             </section>
 
-            <!-- Right Column: Results & Keyframe Preview -->
+            <!-- Right Column: Shot Results -->
             <section class="card glass-card results-section">
                 <div class="card-header">
-                    <h2><span class="step-num">3</span> AI Analysis Report</h2>
-                    <p>Insights powered by Groq Llama 3.2 Multimodal Vision</p>
+                    <h2><span class="step-num">3</span> Shot Breakdown</h2>
+                    <p>One detailed record per shot, plus a prompt to recreate the whole video</p>
                 </div>
 
-                <!-- Initial Empty State -->
                 <div class="empty-state" id="emptyState">
-                    <div class="empty-icon">🎥</div>
+                    <div class="empty-icon">🎞️</div>
                     <h3>No Analysis Yet</h3>
-                    <p>Upload an MP4 video on the left and click "Analyze Video" to generate AI vision insights.</p>
+                    <p>Upload a video on the left and click "Analyze Shots" to get a per-shot breakdown.</p>
                 </div>
 
-                <!-- Loading State -->
-                <div class="loading-state hidden" id="loadingState">
-                    <div class="ai-loader">
-                        <div class="loader-ring"></div>
-                        <div class="loader-logo">⚡</div>
-                    </div>
-                    <h3 id="loaderTitle">Extracting Keyframes...</h3>
-                    <p id="loaderSub">OpenCV is grabbing evenly spaced video frames</p>
-                    <div class="step-tracker">
-                        <span class="step-dot active" id="dot1"></span>
-                        <span class="step-dot" id="dot2"></span>
-                        <span class="step-dot" id="dot3"></span>
-                    </div>
-                </div>
-
-                <!-- Results Output -->
                 <div class="results-container hidden" id="resultsContainer">
-                    <!-- Keyframes Gallery -->
-                    <div class="keyframes-section">
-                        <h4>Extracted Video Keyframes (<span id="keyframeQty">0</span>)</h4>
-                        <div class="keyframe-grid" id="keyframeGrid"></div>
+                    <!-- Live progress -->
+                    <div class="progress-banner hidden" id="progressBanner">
+                        <div class="progress-top">
+                            <strong id="progressTitle">Starting…</strong>
+                            <span id="progressTime"></span>
+                        </div>
+                        <div class="progress-track"><div class="progress-fill" id="progressFill"></div></div>
+                        <p id="progressSub"></p>
                     </div>
 
-                    <!-- Report Content -->
-                    <div class="report-box">
+                    <div class="notice hidden" id="warningBox"></div>
+
+                    <!-- Overview -->
+                    <div class="summary-grid hidden" id="summaryGrid"></div>
+
+                    <!-- Timeline -->
+                    <div class="timeline-section hidden" id="timelineSection">
+                        <h4>Shot timeline <span class="muted">(click a shot to jump to it)</span></h4>
+                        <div class="timeline" id="timeline"></div>
+                    </div>
+
+                    <!-- Shot cards -->
+                    <div class="shot-list" id="shotList"></div>
+
+                    <!-- Recreation prompt -->
+                    <div class="report-box hidden" id="promptBox">
                         <div class="report-header">
-                            <span class="report-model-tag" id="reportModelTag">Model: openai/gpt-oss-120b</span>
+                            <span class="report-model-tag" id="reportModelTag"></span>
                             <div class="report-actions">
-                                <button class="btn btn-secondary btn-sm" id="copyReportBtn">📋 Copy Report</button>
+                                <button class="btn btn-secondary btn-sm" id="copyShotPromptsBtn" title="One structured JSON prompt per shot">📋 Copy all shot prompts (JSON)</button>
+                                <button class="btn btn-secondary btn-sm" id="copyPromptBtn">📋 Copy master prompt</button>
+                                <button class="btn btn-secondary btn-sm" id="copyReportBtn">📋 Copy full report</button>
                             </div>
                         </div>
                         <div class="report-body markdown-body" id="reportMarkdown"></div>
                     </div>
 
                     <!-- Interactive Context Memory Chat -->
-                    <div class="chat-context-box">
+                    <div class="chat-context-box hidden" id="chatBox">
                         <div class="chat-header">
                             <div class="chat-title">
-                                <h3>💬 Interactive Video Q&A Assistant</h3>
-                                <span class="chat-badge">🧠 Memory Context Active</span>
+                                <h3>💬 Ask about these shots</h3>
+                                <span class="chat-badge">🧠 Shot report in memory</span>
                             </div>
-                            <p>Ask follow-up questions or request revisions based on this video report</p>
+                            <p>Ask follow-ups or request a generation prompt for any single shot</p>
                         </div>
 
-                        <!-- Chat Messages Thread -->
-                        <div class="chat-messages" id="chatThread">
-                            <div class="chat-msg ai-msg">
-                                <div class="msg-avatar">⚡</div>
-                                <div class="msg-bubble">
-                                    I have loaded this video report into memory context! Ask me any follow-up questions, like <em>"Draft a video prompt for scene 2"</em>, <em>"Elaborate on audio cues"</em>, or <em>"Explain what happens at 0:10"</em>.
-                                </div>
-                            </div>
-                        </div>
+                        <div class="chat-messages" id="chatThread"></div>
 
-                        <!-- Chat Input Box -->
                         <div class="chat-input-area">
-                            <input type="text" id="chatInput" placeholder="Ask a follow-up question about this video analysis..." autocomplete="off">
-                            <button class="btn btn-primary" id="sendChatBtn">
-                                <span>Send ➔</span>
-                            </button>
+                            <input type="text" id="chatInput" placeholder="e.g. Write a video prompt for shot 3 only..." autocomplete="off">
+                            <button class="btn btn-primary" id="sendChatBtn"><span>Send ➔</span></button>
                         </div>
 
-                        <!-- Quick Follow-up Chips -->
                         <div class="quick-chips">
-                            <button class="chip-btn" data-question="Draft an AI Video Generation prompt based on this analysis report.">🎬 Generate Video Prompt</button>
-                            <button class="chip-btn" data-question="Can you elaborate on the lighting and color grading notes for this scene?">🎨 Color & Lighting Details</button>
-                            <button class="chip-btn" data-question="Summarize the main action in 3 bullet points.">⚡ 3-Bullet Summary</button>
+                            <button class="chip-btn" data-question="Write a standalone video-generation prompt for each shot, one per shot, with its exact duration.">🎬 Prompt per shot</button>
+                            <button class="chip-btn" data-question="Which shots are close-ups of the jewellery and which show the model? Give shot numbers.">🔍 Close-ups vs model</button>
+                            <button class="chip-btn" data-question="Describe the editing rhythm: shot lengths, pacing changes and where the video speeds up or slows down.">⏱️ Editing rhythm</button>
                         </div>
                     </div>
                 </div>
@@ -212,6 +197,6 @@
     </div>
 
 
-    <script src="/static/app.js"></script>
+    <script src="/static/app.js?v=6"></script>
 </body>
 </html>
