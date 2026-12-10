@@ -1,4 +1,4 @@
-const APP_VERSION = 'shots-ui-10-pause';
+const APP_VERSION = 'shots-ui-11-queue';
 
 // Report every browser-side step/error to the server log (and the console) so failures are never silent.
 function clientLog(level, message, detail) {
@@ -756,6 +756,96 @@ document.addEventListener('DOMContentLoaded', () => {
         const waiting = (st.queue || []).filter((q) => !j || !j.video.includes(q.shortcode)).length;
         if (waiting) parts.push(`${waiting} reel${waiting > 1 ? 's' : ''} waiting`);
         procDetail.textContent = parts.join(' · ');
+        renderQueue(st.queue || [], st.paused);
+    }
+
+    // ---------- processing queue: renumber and pause single reels ----------
+    const qPanel = $('qPanel');
+    const qList = $('qList');
+    const qCount = $('qCount');
+    let qSig = '';
+    let qBusy = false;
+
+    function renderQueue(queue, allPaused) {
+        if (qBusy || (qList.contains(document.activeElement) && document.activeElement.tagName === 'INPUT')) return;
+        const sig = JSON.stringify([queue, allPaused]);
+        if (sig === qSig) return;
+        qSig = sig;
+        qPanel.hidden = !queue.length;
+        const waiting = queue.filter((q) => q.status === 'queued');
+        qCount.textContent = waiting.length ? `${waiting.length} waiting` : '';
+        qList.replaceChildren(...queue.map((q) => {
+            const li = document.createElement('li');
+            li.className = `q-item ${q.status}${q.held ? ' held' : ''}`;
+            const name = document.createElement('button');
+            name.type = 'button';
+            name.className = 'q-name';
+            name.textContent = q.shortcode;
+            name.title = 'Open this reel';
+            name.addEventListener('click', () => openReel(`reel:${q.shortcode}`));
+            const state = document.createElement('span');
+            state.className = 'q-state';
+            if (q.status === 'processing') {
+                const num = document.createElement('span');
+                num.className = 'q-now';
+                num.textContent = allPaused ? '⏸' : '▶';
+                state.textContent = allPaused ? 'Paused (top button)' : 'Processing now';
+                li.append(num, name, state);
+                return li;
+            }
+            const num = document.createElement('input');
+            num.type = 'number';
+            num.min = 1;
+            num.max = waiting.length;
+            num.value = q.position || '';
+            num.className = 'q-pos';
+            num.title = 'Queue number: type a new one and press Enter';
+            num.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); num.blur(); } });
+            num.addEventListener('change', () => {
+                const v = parseInt(num.value, 10);
+                if (v && v !== q.position) queueAction(q.shortcode, 'move', v);
+                else num.value = q.position || '';
+            });
+            num.addEventListener('blur', () => { qSig = ''; });
+            state.textContent = q.held ? 'Paused' : allPaused ? 'Waiting (all paused)' : 'Waiting';
+            const up = document.createElement('button');
+            up.type = 'button'; up.className = 'q-btn'; up.textContent = '▲'; up.title = 'Move up';
+            up.disabled = q.position <= 1;
+            up.addEventListener('click', () => queueAction(q.shortcode, 'move', q.position - 1));
+            const down = document.createElement('button');
+            down.type = 'button'; down.className = 'q-btn'; down.textContent = '▼'; down.title = 'Move down';
+            down.disabled = q.position >= waiting.length;
+            down.addEventListener('click', () => queueAction(q.shortcode, 'move', q.position + 1));
+            const hold = document.createElement('button');
+            hold.type = 'button';
+            hold.className = `q-btn q-hold${q.held ? ' resume' : ''}`;
+            hold.textContent = q.held ? '▶ Resume' : '⏸ Pause';
+            hold.title = q.held ? 'Let this reel run when its turn comes' : 'Skip this reel until you resume it';
+            hold.addEventListener('click', () => queueAction(q.shortcode, q.held ? 'release' : 'hold'));
+            li.append(num, name, state, up, down, hold);
+            return li;
+        }));
+    }
+
+    async function queueAction(shortcode, action, position) {
+        if (qBusy) return;
+        qBusy = true;
+        try {
+            const qs = action === 'move' ? `?position=${position}` : '';
+            const res = await fetch(`/api/instagram/reels/${encodeURIComponent(shortcode)}/${action}${qs}`, { method: 'POST' });
+            const body = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(body.detail || 'Request failed');
+            clientLog('info', `queue ${action} ${shortcode}${position ? ' -> ' + position : ''}`);
+        } catch (err) {
+            showUiError(`Could not change the queue: ${err.message}`);
+        } finally {
+            qBusy = false;
+            qSig = '';
+            try {
+                const res = await fetch('/api/processing');
+                if (res.ok) renderProc(await res.json());
+            } catch (_) { /* the next poll catches up */ }
+        }
     }
 
     async function refreshProc() {

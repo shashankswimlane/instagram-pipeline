@@ -7,7 +7,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/style.css?v=10">
+    <link rel="stylesheet" href="/static/style.css?v=11">
     <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
 </head>
 <body>
@@ -41,6 +41,15 @@
         <main class="main-grid">
             <!-- Left Column: Upload & Controls -->
             <section class="card glass-card upload-section">
+                <!-- Reels waiting to be processed: renumber them or pause one without stopping the rest -->
+                <div class="q-panel" id="qPanel" hidden>
+                    <div class="card-header">
+                        <h2><span class="step-num ig-num">🔢</span> Processing Queue <span class="q-count" id="qCount"></span></h2>
+                        <p>Change a reel's number to move it in the line (1 runs next). Pause one reel to skip it while the others keep going.</p>
+                    </div>
+                    <ol class="q-list" id="qList"></ol>
+                </div>
+
                 <!-- Every video seen here: reels sent by Instagram DM (analyzed automatically) and uploads -->
                 <div class="ig-panel" id="igPanel">
                     <div class="card-header">
@@ -276,6 +285,6 @@
     </div>
 
 
-    <script src="/static/app.js?v=10"></script>
+    <script src="/static/app.js?v=11"></script>
 </body>
 </html>

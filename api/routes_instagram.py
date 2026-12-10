@@ -72,6 +72,8 @@ async def list_reels():
             "duration": r.get("duration"),
             "shots": r.get("frames") or 0,
             "job_id": r.get("job_id") or None,
+            "queue_pos": r.get("queue_pos"),
+            "held": bool(r.get("held")),
             # pipeline thumbs for old reels point at its own /media; only keyframes are served here
             "thumb": thumb if thumb and thumb.startswith("/static/") else None,
         })
@@ -115,3 +117,41 @@ async def retry_reel(shortcode: str):
     if resp.status_code >= 400:
         raise HTTPException(status_code=resp.status_code, detail=resp.text[:300])
     return resp.json()
+
+
+async def _post(path: str, params: dict | None = None):
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            resp = await client.post(f"{PIPELINE_URL}{path}", params=params)
+    except httpx.HTTPError:
+        raise HTTPException(status_code=503, detail="The Instagram pipeline (port 8010) is not running.")
+    if resp.status_code >= 400:
+        try:
+            detail = resp.json().get("detail")
+        except ValueError:
+            detail = resp.text[:300]
+        raise HTTPException(status_code=resp.status_code, detail=detail or "Request failed")
+    return resp.json()
+
+
+@router.post("/reels/{shortcode}/move")
+async def move_reel(shortcode: str, position: int):
+    """Renumber a waiting reel (1 = runs next)."""
+    if not SHORTCODE_RE.match(shortcode):
+        raise HTTPException(status_code=400, detail="Bad reel id")
+    return await _post(f"/reels/{shortcode}/move", {"position": position})
+
+
+@router.post("/reels/{shortcode}/hold")
+async def hold_reel(shortcode: str):
+    """Pause one waiting reel; the rest of the queue keeps going."""
+    if not SHORTCODE_RE.match(shortcode):
+        raise HTTPException(status_code=400, detail="Bad reel id")
+    return await _post(f"/reels/{shortcode}/hold")
+
+
+@router.post("/reels/{shortcode}/release")
+async def release_reel(shortcode: str):
+    if not SHORTCODE_RE.match(shortcode):
+        raise HTTPException(status_code=400, detail="Bad reel id")
+    return await _post(f"/reels/{shortcode}/release")

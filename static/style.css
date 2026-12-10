@@ -967,3 +967,24 @@ textarea:focus, select:focus {
     .reel-view-body { flex-direction: column; }
     #fullPlayer { width: 100%; max-height: 420px; }
 }
+
+/* ---------- processing queue ---------- */
+.q-panel { display: flex; flex-direction: column; gap: 0.75rem; margin-bottom: 1.25rem; }
+.q-panel[hidden] { display: none; }
+.q-count { font-size: 0.75rem; font-weight: 600; color: var(--text-secondary); margin-left: 0.4rem; }
+.q-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.4rem; }
+.q-item { display: flex; align-items: center; gap: 0.5rem; padding: 0.45rem 0.6rem; background: rgba(10, 14, 26, 0.7); border: 1px solid var(--card-border); border-radius: var(--radius-md); }
+.q-item.processing { border-color: rgba(52, 211, 153, 0.5); }
+.q-item.held { opacity: 0.8; border-style: dashed; border-color: rgba(251, 191, 36, 0.55); }
+.q-pos { width: 3.2rem; padding: 0.25rem 0.35rem; text-align: center; font: inherit; font-weight: 700; color: var(--text-primary); background: rgba(255, 255, 255, 0.05); border: 1px solid var(--card-border); border-radius: 6px; }
+.q-pos:focus { outline: none; border-color: var(--accent-primary); }
+.q-now { width: 3.2rem; text-align: center; color: #34d399; font-weight: 700; }
+.q-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: left; background: none; border: 0; padding: 0; color: var(--text-primary); font: inherit; font-weight: 600; cursor: pointer; }
+.q-name:hover { color: var(--accent-primary); }
+.q-state { font-size: 0.75rem; color: var(--text-secondary); white-space: nowrap; }
+.q-item.held .q-state { color: #fbbf24; }
+.q-item.processing .q-state { color: #34d399; }
+.q-btn { padding: 0.2rem 0.45rem; font: inherit; font-size: 0.75rem; color: var(--text-primary); background: rgba(255, 255, 255, 0.06); border: 1px solid var(--card-border); border-radius: 6px; cursor: pointer; white-space: nowrap; }
+.q-btn:hover:not(:disabled) { border-color: var(--accent-primary); }
+.q-btn:disabled { opacity: 0.35; cursor: default; }
+.q-hold.resume { color: #fbbf24; border-color: rgba(251, 191, 36, 0.5); }

@@ -18,7 +18,10 @@ async def _queue() -> tuple[list[dict], bool]:
         reels = await list_reels()
     except HTTPException:
         return [], False
-    return [r for r in reels if r.get("status") in ("queued", "processing")], True
+    active = [r for r in reels if r.get("status") in ("queued", "processing")]
+    # the running reel first, then the waiting ones by their queue number
+    active.sort(key=lambda r: (r["status"] != "processing", r.get("queue_pos") or 10**6, r.get("created_at") or ""))
+    return active, True
 
 
 async def _state() -> dict:
@@ -32,13 +35,17 @@ async def _state() -> dict:
             state, label = "paused", "Paused"
     elif job is not None:
         state, label = "running", "Running"
+    elif any(not r.get("held") for r in waiting):
+        state, label = "running", "Running"
     elif waiting:
-        state, label = "running", "Running"  # the pipeline is between reels
+        state, label = "idle", "All waiting reels paused"  # the pipeline is between reels
     else:
         state, label = ("completed", "Completed") if svc.last_finished() else ("idle", "Idle")
 
     out = {"state": state, "label": label, "paused": svc.paused,
-           "queue": [{"shortcode": r["shortcode"], "status": r["status"]} for r in waiting],
+           "queue": [{"shortcode": r["shortcode"], "status": r["status"], "position": r.get("queue_pos"),
+                      "held": r.get("held", False), "thumb": r.get("thumb"), "message": r.get("message")}
+                     for r in waiting],
            "pipeline_online": online, "job": None}
     if job is not None:
         out["job"] = {"job_id": job.id, "video": job.video, "stage": job.stage, "message": job.message,
