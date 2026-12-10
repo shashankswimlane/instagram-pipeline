@@ -6,11 +6,12 @@ from fastapi.responses import FileResponse
 from config import UPLOADS_DIR
 from core import VideoProcessorService, GroqVisionService
 from schemas import VideoUploadResponse, VideoAnalysisResponse
+from . import history
 
 router = APIRouter(prefix="/api", tags=["Video Services"])
 
 @router.post("/upload-video", response_model=VideoUploadResponse)
-async def upload_video(file: UploadFile = File(...)):
+async def upload_video(file: UploadFile = File(...), source: str = Form("upload")):
     """Uploads an MP4 video file and returns duration, file size, and URL."""
     if not file.filename.lower().endswith(('.mp4', '.mov', '.avi', '.webm', '.mkv')):
         raise HTTPException(status_code=400, detail="Invalid file type. Upload a video (.mp4, .mov, .avi, .webm).")
@@ -27,6 +28,9 @@ async def upload_video(file: UploadFile = File(...)):
         raise HTTPException(status_code=500, detail=f"Failed to save video: {str(e)}")
 
     fps, frame_count, duration_sec = VideoProcessorService.get_video_metadata(file_path)
+    size_mb = round(len(contents) / (1024 * 1024), 2)
+    if source != "instagram":  # DM reels are tracked by the Instagram pipeline instead
+        history.add_upload(safe_name, file.filename, size_mb, duration_sec)
 
     return VideoUploadResponse(
         status="success",
@@ -41,7 +45,8 @@ async def upload_video(file: UploadFile = File(...)):
 async def analyze_video(
     filename: str = Form(...),
     custom_prompt: Optional[str] = Form(None),
-    num_frames: int = Form(6)
+    num_frames: int = Form(6),
+    split_mode: str = Form("even")  # "even" = num_frames evenly spaced; "shots" = one keyframe per detected shot
 ):
     """Extracts keyframes and processes Groq Qwen Multimodal Vision analysis in 2-image batches."""
     video_path = UPLOADS_DIR / filename
@@ -49,7 +54,10 @@ async def analyze_video(
         raise HTTPException(status_code=404, detail="Video file does not exist.")
 
     try:
-        base64_frames, keyframe_web_paths, duration_sec = VideoProcessorService.extract_keyframes(video_path, num_frames)
+        if split_mode == "shots":
+            base64_frames, keyframe_web_paths, duration_sec = VideoProcessorService.extract_shot_keyframes(video_path)
+        else:
+            base64_frames, keyframe_web_paths, duration_sec = VideoProcessorService.extract_keyframes(video_path, num_frames)
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"Keyframe Extraction Error: {str(e)}")
 
