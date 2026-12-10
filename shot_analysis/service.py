@@ -26,6 +26,10 @@ class Busy(RuntimeError):
     """Another analysis is already running."""
 
 
+class Cancelled(Exception):
+    """The video was deleted while it was being analysed."""
+
+
 @dataclass
 class Job:
     id: str
@@ -43,6 +47,7 @@ class Job:
     started_at: float = field(default_factory=time.time)
     finished_at: Optional[float] = None
     paused: bool = False  # True while the job is held at a step boundary
+    cancelled: bool = False  # set by AnalysisService.cancel(); the job stops at its next step
     paused_at: Optional[float] = None
     _shot_done_at: list[float] = field(default_factory=list, repr=False)
 
@@ -177,13 +182,44 @@ class AnalysisService:
         done = [j for j in self._jobs.values() if j.finished_at]
         return max(done, key=lambda j: j.finished_at) if done else None
 
+    def cancel_video(self, name_part: str) -> Optional[str]:
+        """Stop the running/held job whose video name contains name_part (its file was
+        deleted). It stops at its next step, also while paused. Returns the job id."""
+        job = self.active_job()
+        if job is None or name_part not in job.video:
+            return None
+        job.cancelled = True
+        logger.info("Job %s: cancel requested (%s deleted)", job.id, name_part)
+        return job.id
+
+    def forget_video(self, name_part: str) -> None:
+        """Drop finished jobs of a deleted video so nothing points at its files."""
+        with self._lock:
+            for jid in [j.id for j in self._jobs.values()
+                        if name_part in j.video and j.status in ("done", "error")]:
+                self._jobs.pop(jid, None)
+
+    def delete_cache(self, sha: str) -> int:
+        path = self._cache_path(sha)
+        try:
+            size = path.stat().st_size
+            path.unlink()
+            return size
+        except OSError:
+            return 0
+
     def _wait_if_paused(self, job: Job) -> None:
+        if job.cancelled:
+            raise Cancelled()
         if self._resume.is_set():
             return
         job.hold()
         self._save_state(job)
         logger.info("Job %s: paused at [%s] %d/%d", job.id, job.stage, job.current, job.total)
-        self._resume.wait()
+        while not self._resume.wait(1):
+            if job.cancelled:
+                job.release()
+                raise Cancelled()
         job.release()
         logger.info("Job %s: resumed at [%s] %d/%d", job.id, job.stage, job.current, job.total)
 
@@ -226,6 +262,9 @@ class AnalysisService:
             job.status, job.stage, job.message = "done", "done", "Analysis complete"
             logger.info("Job %s: DONE in %.0fs, %d shots, warnings=%s, prompt=%s chars",
                         job.id, time.time() - job.started_at, len(payload["shots"]), payload["warnings"], len(payload["recreation_prompt"]))
+        except Cancelled:
+            logger.info("Job %s: stopped, its video was deleted", job.id)
+            job.status, job.error = "error", "Cancelled: the video was deleted"
         except VideoAnalysisError as exc:
             logger.error("Job %s: failed: %s", job.id, exc)
             job.status, job.error = "error", str(exc)

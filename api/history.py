@@ -145,3 +145,15 @@ def backfill(reel_shortcodes: set[str]) -> None:
             }
         data["__backfilled__"] = {"filename": "", "created_at": _now()}
         _write(data)
+
+
+def remove(filename: str) -> None:
+    """Forget an upload and its saved result (the files themselves are removed by the caller)."""
+    with _lock:
+        data = _load()
+        if data.pop(filename, None) is not None:
+            _write(data)
+    try:
+        _result_path(filename).unlink()
+    except OSError:
+        pass

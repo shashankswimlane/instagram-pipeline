@@ -995,3 +995,13 @@ textarea:focus, select:focus {
 .dm-alert-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; color: #fca5a5; }
 .dm-alert ul { margin: 0.5rem 0 0.4rem 1.1rem; padding: 0; display: flex; flex-direction: column; gap: 0.25rem; }
 .dm-meta { margin: 0; font-size: 0.72rem; color: var(--text-secondary); }
+
+/* ---------- delete ---------- */
+.ig-row { display: flex; align-items: stretch; gap: 0.35rem; }
+.ig-row .ig-item { flex: 1; min-width: 0; }
+.ig-del { flex: none; width: 2.1rem; display: flex; align-items: center; justify-content: center; font-size: 0.85rem; background: rgba(10, 14, 26, 0.7); border: 1px solid var(--card-border); border-radius: var(--radius-md); color: var(--text-secondary); cursor: pointer; opacity: 0.55; transition: var(--transition); }
+.ig-row:hover .ig-del { opacity: 1; }
+.ig-del:hover:not(:disabled) { border-color: rgba(248, 113, 113, 0.7); background: rgba(248, 113, 113, 0.12); }
+.q-del:hover:not(:disabled) { border-color: rgba(248, 113, 113, 0.7); }
+.toast-msg { position: fixed; bottom: 1.5rem; left: 50%; transform: translateX(-50%); z-index: 9999; padding: 0.6rem 1rem; border-radius: 999px; background: rgba(17, 24, 39, 0.95); border: 1px solid var(--card-border); color: var(--text-primary); font-size: 0.85rem; box-shadow: 0 8px 30px rgba(0,0,0,0.4); transition: opacity 0.5s; }
+.toast-msg.out { opacity: 0; }

@@ -1,12 +1,21 @@
 """One list of every video this UI has seen: reels sent by Instagram DM (from the pipeline)
 plus videos uploaded here, newest first, so the left panel can switch between them."""
+import logging
+import re
+from pathlib import Path
+
+import httpx
 from fastapi import APIRouter, HTTPException
 
+from config import KEYFRAMES_DIR, UPLOADS_DIR
+from shot_analysis.service import video_sha256
+
 from . import history
-from .routes_instagram import list_reels
+from .routes_instagram import PIPELINE_URL, SHORTCODE_RE, list_reels
 from .routes_shots import get_service
 
 router = APIRouter(prefix="/api/videos", tags=["Video history"])
+logger = logging.getLogger(__name__)
 
 
 def _live_status(entry: dict) -> dict:
@@ -62,3 +71,81 @@ async def get_upload(filename: str):
         "created_at": entry.get("created_at"), "job_id": entry.get("job_id"),
         "video_file": filename, "legacy": False, "result": result,
     }
+
+
+# ------------------------------------------------------------------ delete
+def _remove_video_files(stems: set[str], uploads: list[Path]) -> int:
+    """Delete uploaded copies (and their cached analysis) plus every keyframe of those
+    uploads. Returns bytes freed."""
+    svc = get_service()
+    freed = 0
+    for up in uploads:
+        try:
+            freed += svc.delete_cache(video_sha256(up))
+        except OSError:
+            pass
+    targets = list(uploads)
+    if stems:
+        for kf in KEYFRAMES_DIR.iterdir():
+            if any(kf.name.startswith(stem + "_") for stem in stems):
+                targets.append(kf)
+    for f in targets:
+        try:
+            freed += f.stat().st_size
+            f.unlink()
+        except OSError as exc:
+            logger.warning("Could not delete %s: %s", f.name, exc)
+    return freed
+
+
+@router.delete("/reel/{shortcode}")
+async def delete_reel(shortcode: str):
+    """Delete a reel sent by DM, finished or not: stop it if it is running, remove it from
+    the pipeline and remove every file it left here (video copies, keyframes, cache)."""
+    if not SHORTCODE_RE.match(shortcode):
+        raise HTTPException(status_code=400, detail="Bad reel id")
+    svc = get_service()
+    marker = f"_{shortcode}."
+    svc.cancel_video(marker)  # stop now, even before the pipeline answers
+    pipeline_freed, found = 0, True
+    try:
+        async with httpx.AsyncClient(timeout=20) as client:
+            resp = await client.delete(f"{PIPELINE_URL}/reels/{shortcode}")
+        if resp.status_code == 404:
+            found = False
+        elif resp.status_code >= 400:
+            raise HTTPException(status_code=resp.status_code, detail=resp.text[:300])
+        else:
+            pipeline_freed = resp.json().get("freed_bytes", 0)
+    except httpx.HTTPError:
+        raise HTTPException(status_code=503, detail="The Instagram pipeline (port 8010) is not running, so the reel can't be deleted right now.")
+    sc = re.escape(shortcode)
+    video_re = re.compile(rf"^(video_\d{{8}}_\d{{6}}_{sc})\.\w+$")  # uploaded copies of the reel
+    frame_re = re.compile(rf"^(video_\d{{8}}_\d{{6}}_{sc})_")  # their keyframes
+    uploads = [p for p in UPLOADS_DIR.iterdir() if p.is_file() and video_re.match(p.name)]
+    stems = {video_re.match(p.name).group(1) for p in uploads}
+    stems |= {frame_re.match(k.name).group(1) for k in KEYFRAMES_DIR.iterdir() if frame_re.match(k.name)}
+    freed = pipeline_freed + _remove_video_files(stems, uploads)
+    svc.forget_video(marker)
+    if not found and not stems:
+        raise HTTPException(status_code=404, detail="Reel not found")
+    logger.info("Deleted reel %s: %.1f MB freed", shortcode, freed / 1e6)
+    return {"ok": True, "freed_mb": round(freed / 1e6, 1)}
+
+
+@router.delete("/upload/{filename}")
+async def delete_upload(filename: str):
+    """Delete a video uploaded here, finished or not, with its keyframes and saved result."""
+    if "/" in filename or "\\" in filename or filename.startswith("."):
+        raise HTTPException(status_code=400, detail="Bad file name")
+    if not history.has(filename) and not (UPLOADS_DIR / filename).is_file():
+        raise HTTPException(status_code=404, detail="Video not found")
+    svc = get_service()
+    svc.cancel_video(filename)
+    path = UPLOADS_DIR / filename
+    stem = Path(filename).stem
+    freed = _remove_video_files({stem}, [path] if path.is_file() else [])
+    history.remove(filename)
+    svc.forget_video(filename)
+    logger.info("Deleted upload %s: %.1f MB freed", filename, freed / 1e6)
+    return {"ok": True, "freed_mb": round(freed / 1e6, 1)}

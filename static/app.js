@@ -1,4 +1,4 @@
-const APP_VERSION = 'shots-ui-12-delivery';
+const APP_VERSION = 'shots-ui-13-delete';
 
 // Report every browser-side step/error to the server log (and the console) so failures are never silent.
 function clientLog(level, message, detail) {
@@ -843,7 +843,10 @@ document.addEventListener('DOMContentLoaded', () => {
                 num.className = 'q-now';
                 num.textContent = allPaused ? '⏸' : '▶';
                 state.textContent = allPaused ? 'Paused (top button)' : 'Processing now';
-                li.append(num, name, state);
+                const del = document.createElement('button');
+                del.type = 'button'; del.className = 'q-btn q-del'; del.textContent = '🗑'; del.title = 'Stop and delete this reel';
+                del.addEventListener('click', () => deleteVideo(`reel:${q.shortcode}`, q.shortcode, q.status, del));
+                li.append(num, name, state, del);
                 return li;
             }
             const num = document.createElement('input');
@@ -875,7 +878,10 @@ document.addEventListener('DOMContentLoaded', () => {
             hold.textContent = q.held ? '▶ Resume' : '⏸ Pause';
             hold.title = q.held ? 'Let this reel run when its turn comes' : 'Skip this reel until you resume it';
             hold.addEventListener('click', () => queueAction(q.shortcode, q.held ? 'release' : 'hold'));
-            li.append(num, name, state, up, down, hold);
+            const del = document.createElement('button');
+            del.type = 'button'; del.className = 'q-btn q-del'; del.textContent = '🗑'; del.title = 'Delete this reel';
+            del.addEventListener('click', () => deleteVideo(`reel:${q.shortcode}`, q.shortcode, q.status, del));
+            li.append(num, name, state, up, down, hold, del);
             return li;
         }));
     }
@@ -1055,16 +1061,59 @@ document.addEventListener('DOMContentLoaded', () => {
             const src = r.kind === 'reel'
                 ? '<span class="ig-src reel" title="Sent by Instagram DM">Instagram</span>'
                 : '<span class="ig-src upload" title="Uploaded here">Upload</span>';
-            return `<button type="button" class="ig-item" data-key="${esc(keyOf(r))}">
+            return `<div class="ig-row"><button type="button" class="ig-item" data-key="${esc(keyOf(r))}">
                 ${thumb}
                 <span class="ig-body">
                     <span class="ig-title"><span class="ig-name" title="${esc(r.title)}">${esc(r.title)}</span> <span class="ig-status ${esc(r.status)}">${esc(label)}</span></span>
                     <span class="ig-sub" title="${esc(sub)}">${src} ${esc(sub)}</span>
                 </span>
-            </button>`;
+            </button><button type="button" class="ig-del" data-key="${esc(keyOf(r))}" data-title="${esc(r.title)}" data-status="${esc(r.status)}" title="Delete this video and its files">🗑</button></div>`;
         }).join('');
         igList.querySelectorAll('.ig-item').forEach((el) => el.addEventListener('click', () => openReel(el.dataset.key)));
+        igList.querySelectorAll('.ig-del').forEach((el) => el.addEventListener('click', (e) => {
+            e.stopPropagation();
+            deleteVideo(el.dataset.key, el.dataset.title, el.dataset.status, el);
+        }));
         highlightReel();
+    }
+
+    // Delete a reel or upload for good (finished or not): stops it if running, frees its files.
+    async function deleteVideo(key, title, status, btn) {
+        const running = status === 'processing' || status === 'queued';
+        const msg = `Delete "${title}"?\n\n` + (running ? 'It will be stopped and removed from the queue. ' : '')
+            + 'Its video, keyframes and analysis will be removed from this PC. This cannot be undone.';
+        if (!window.confirm(msg)) return;
+        const [kind, ...rest] = key.split(':');
+        const id = rest.join(':');
+        if (btn) { btn.disabled = true; btn.textContent = '…'; }
+        try {
+            const res = await fetch(`/api/videos/${kind}/${encodeURIComponent(id)}`, { method: 'DELETE' });
+            const body = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(body.detail || 'Delete failed');
+            clientLog('info', `deleted ${key}`, `${body.freed_mb} MB`);
+            showToast(`Deleted ${title} · ${body.freed_mb} MB freed`);
+            if (currentReel === key || (kind === 'upload' && currentUploadedFilename === id)) {
+                leaveReel();
+                resetResults();
+                setFullVideo('');
+                openAfterDelete = true;
+            }
+            reelRows = '';
+            qSig = '';
+        } catch (err) {
+            showUiError(`Could not delete ${title}: ${err.message}`);
+            if (btn) { btn.disabled = false; btn.textContent = '🗑'; }
+        }
+    }
+    let openAfterDelete = false;
+
+    function showToast(text) {
+        const t = document.createElement('div');
+        t.className = 'toast-msg';
+        t.textContent = text;
+        document.body.appendChild(t);
+        setTimeout(() => t.classList.add('out'), 2600);
+        setTimeout(() => t.remove(), 3200);
     }
 
     async function refreshReelList() {
@@ -1077,6 +1126,10 @@ document.addEventListener('DOMContentLoaded', () => {
             igLive.textContent = data.pipeline_online ? '● live' : '● Instagram offline';
             igLive.title = data.pipeline_online ? 'Checks for new reels every few seconds' : 'The Instagram pipeline (port 8010) is not running';
             renderReelList(rows);
+            if (openAfterDelete) {
+                openAfterDelete = false;
+                if (rows.length) openReel(keyOf(rows[0]));
+            }
 
             const reelKeys = rows.filter((r) => r.kind === 'reel').map(keyOf);
             if (knownReels === null) {
