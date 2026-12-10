@@ -26,3 +26,15 @@ server.*.log
 saved_responses/history.json
 saved_responses/history/
 saved_responses/processing_state.json
+
+# Instagram pipeline: secrets and local data
+instagram_pipeline/.env
+instagram_pipeline/.env.*
+!instagram_pipeline/.env.example
+instagram_pipeline/data/
+instagram_pipeline/downloads/
+instagram_pipeline/logs/
+instagram_pipeline/tools/
+instagram_pipeline/*.log
+instagram_pipeline/*.bak*
+__pycache__/
