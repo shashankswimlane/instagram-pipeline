@@ -1,4 +1,4 @@
-const APP_VERSION = 'shots-ui-13-delete';
+const APP_VERSION = 'shots-ui-14-download';
 
 // Report every browser-side step/error to the server log (and the console) so failures are never silent.
 function clientLog(level, message, detail) {
@@ -649,7 +649,20 @@ document.addEventListener('DOMContentLoaded', () => {
     let currentShots = [];
     let npIndex = -1;
 
+    const reelDownload = $('reelDownload');
+
+    // The video on screen can be saved with one click (reels are named after their shortcode).
+    function setDownload(src) {
+        reelDownload.hidden = !src;
+        if (!src) { reelDownload.removeAttribute('href'); return; }
+        reelDownload.href = src;
+        const file = decodeURIComponent(src.split('/').pop().split('?')[0]);
+        const sc = (currentReel || '').startsWith('reel:') ? currentReel.slice(5) : null;
+        reelDownload.download = sc ? `${sc}.mp4` : file.replace(/^video_\d{8}_\d{6}_/, '');
+    }
+
     function setFullVideo(src) {
+        setDownload(src);
         if ((fullPlayer.getAttribute('src') || '') === (src || '')) return;
         fullPlayer.pause();
         if (src) fullPlayer.src = src; else fullPlayer.removeAttribute('src');

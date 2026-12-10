@@ -1005,3 +1005,6 @@ textarea:focus, select:focus {
 .q-del:hover:not(:disabled) { border-color: rgba(248, 113, 113, 0.7); }
 .toast-msg { position: fixed; bottom: 1.5rem; left: 50%; transform: translateX(-50%); z-index: 9999; padding: 0.6rem 1rem; border-radius: 999px; background: rgba(17, 24, 39, 0.95); border: 1px solid var(--card-border); color: var(--text-primary); font-size: 0.85rem; box-shadow: 0 8px 30px rgba(0,0,0,0.4); transition: opacity 0.5s; }
 .toast-msg.out { opacity: 0; }
+
+.reel-dl { margin-left: 0.5rem; text-decoration: none; white-space: nowrap; }
+.reel-dl[hidden] { display: none; }

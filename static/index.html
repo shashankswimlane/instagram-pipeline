@@ -7,7 +7,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/style.css?v=13">
+    <link rel="stylesheet" href="/static/style.css?v=14">
     <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
 </head>
 <body>
@@ -180,6 +180,7 @@
                                 <span>Showing</span>
                                 <select id="reelSelect" aria-label="Choose a reel"></select>
                             </label>
+                            <a class="btn btn-secondary btn-sm reel-dl" id="reelDownload" download hidden title="Save this reel's video to your computer">⬇ Download reel</a>
                         </div>
                         <div class="reel-view-body">
                             <video id="fullPlayer" controls preload="metadata" playsinline></video>
@@ -291,6 +292,6 @@
     </div>
 
 
-    <script src="/static/app.js?v=13"></script>
+    <script src="/static/app.js?v=14"></script>
 </body>
 </html>
