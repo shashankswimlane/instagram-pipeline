@@ -31,6 +31,13 @@ app.include_router(api_router)
 # Mount Static Files & Video Uploads
 app.mount("/static", NoCacheStaticFiles(directory=STATIC_DIR), name="static")
 
+@app.on_event("startup")
+def _start_catalog() -> None:
+    """Reel categorization: worker, upload submitter and the scheduled sweep."""
+    from catalog import get_catalog
+    get_catalog().start()
+
+
 @app.get("/")
 async def serve_index():
     """Serves the main application web interface."""

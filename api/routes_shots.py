@@ -37,11 +37,18 @@ def get_pipeline() -> ShotAnalysisPipeline:
         return _pipeline
 
 
+def _on_job_finished(job) -> None:
+    """Record the result in history, then hand it to the reel catalog for categorization."""
+    history.on_job_finished(job)
+    from catalog import get_catalog
+    get_catalog().on_job_finished(job)
+
+
 def get_service() -> AnalysisService:
     global _service
     with _lock:
         if _service is None:
-            _service = AnalysisService(get_pipeline, RESPONSES_DIR, on_finish=history.on_job_finished)
+            _service = AnalysisService(get_pipeline, RESPONSES_DIR, on_finish=_on_job_finished)
         return _service
 
 

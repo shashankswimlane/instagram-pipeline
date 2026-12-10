@@ -38,3 +38,6 @@ instagram_pipeline/tools/
 instagram_pipeline/*.log
 instagram_pipeline/*.bak*
 __pycache__/
+
+# Reel catalog: workbook, records and inbox (local data)
+reel_catalog/
