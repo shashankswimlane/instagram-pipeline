@@ -155,3 +155,20 @@ async def release_reel(shortcode: str):
     if not SHORTCODE_RE.match(shortcode):
         raise HTTPException(status_code=400, detail="Bad reel id")
     return await _post(f"/reels/{shortcode}/release")
+
+
+@router.get("/delivery")
+async def delivery_status():
+    """Whether reels sent by DM can reach the pipeline right now (tunnel + Meta webhook)."""
+    return await _get("/delivery")
+
+
+@router.post("/delivery/check")
+async def delivery_check():
+    try:
+        async with httpx.AsyncClient(timeout=120) as client:
+            resp = await client.post(f"{PIPELINE_URL}/delivery/check")
+    except httpx.HTTPError:
+        raise HTTPException(status_code=503, detail="The Instagram pipeline (port 8010) is not running.")
+    resp.raise_for_status()
+    return resp.json()

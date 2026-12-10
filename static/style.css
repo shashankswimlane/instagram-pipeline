@@ -988,3 +988,10 @@ textarea:focus, select:focus {
 .q-btn:hover:not(:disabled) { border-color: var(--accent-primary); }
 .q-btn:disabled { opacity: 0.35; cursor: default; }
 .q-hold.resume { color: #fbbf24; border-color: rgba(251, 191, 36, 0.5); }
+
+/* ---------- DM delivery alert ---------- */
+.dm-alert { padding: 0.75rem 0.9rem; border-radius: var(--radius-md); background: rgba(248, 113, 113, 0.08); border: 1px solid rgba(248, 113, 113, 0.45); color: var(--text-primary); font-size: 0.82rem; }
+.dm-alert[hidden] { display: none; }
+.dm-alert-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; color: #fca5a5; }
+.dm-alert ul { margin: 0.5rem 0 0.4rem 1.1rem; padding: 0; display: flex; flex-direction: column; gap: 0.25rem; }
+.dm-meta { margin: 0; font-size: 0.72rem; color: var(--text-secondary); }

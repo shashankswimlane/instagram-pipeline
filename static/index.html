@@ -7,7 +7,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/style.css?v=11">
+    <link rel="stylesheet" href="/static/style.css?v=12">
     <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
 </head>
 <body>
@@ -55,6 +55,12 @@
                     <div class="card-header">
                         <h2><span class="step-num ig-num">📥</span> Your Videos <span class="ig-live" id="igLive" title="Checks for new reels every few seconds">● live</span></h2>
                         <p>Every reel sent by Instagram DM and every video uploaded here is kept in this list. Click one to switch to it.</p>
+                    </div>
+                    <div class="dm-alert" id="dmAlert" hidden>
+                        <div class="dm-alert-head"><b>⚠️ Reels sent by DM can't reach this app right now</b>
+                            <button class="btn btn-secondary btn-sm" id="dmRecheck" type="button">Check again</button></div>
+                        <ul id="dmProblems"></ul>
+                        <p class="dm-meta" id="dmMeta"></p>
                     </div>
                     <div class="ig-list" id="igList">
                         <p class="ig-empty">Loading your videos…</p>
@@ -285,6 +291,6 @@
     </div>
 
 
-    <script src="/static/app.js?v=11"></script>
+    <script src="/static/app.js?v=12"></script>
 </body>
 </html>

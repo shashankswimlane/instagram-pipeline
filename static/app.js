@@ -1,4 +1,4 @@
-const APP_VERSION = 'shots-ui-11-queue';
+const APP_VERSION = 'shots-ui-12-delivery';
 
 // Report every browser-side step/error to the server log (and the console) so failures are never silent.
 function clientLog(level, message, detail) {
@@ -759,6 +759,59 @@ document.addEventListener('DOMContentLoaded', () => {
         renderQueue(st.queue || [], st.paused);
     }
 
+    // ---------- Instagram DM delivery health (tunnel + Meta webhook) ----------
+    const dmAlert = $('dmAlert');
+    const dmProblems = $('dmProblems');
+    const dmMeta = $('dmMeta');
+    const dmRecheck = $('dmRecheck');
+    const DM_MS = 30000;
+    let dmOk = null;
+
+    function ago(iso) {
+        if (!iso) return 'never';
+        const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
+        if (s < 90) return 'just now';
+        if (s < 5400) return `${Math.round(s / 60)} min ago`;
+        if (s < 129600) return `${Math.round(s / 3600)} h ago`;
+        return `${Math.round(s / 86400)} days ago`;
+    }
+
+    function renderDelivery(d) {
+        dmOk = !!d.ok;
+        dmAlert.hidden = dmOk || !d.checked_at;
+        dmProblems.replaceChildren(...(d.problems || []).map((t) => {
+            const li = document.createElement('li');
+            li.textContent = t;
+            return li;
+        }));
+        dmMeta.textContent = `Last DM received: ${ago(d.last_webhook_at)} · checked ${ago(d.checked_at)}`;
+        if (dmOk) {
+            igLive.title = `DM delivery OK via ${d.tunnel_host}. Last DM received ${ago(d.last_webhook_at)}.`;
+        }
+    }
+
+    async function refreshDelivery() {
+        try {
+            const res = await fetch('/api/instagram/delivery');
+            if (res.ok) renderDelivery(await res.json());
+        } catch (_) { /* pipeline restarting */ }
+        finally { setTimeout(refreshDelivery, DM_MS); }
+    }
+
+    dmRecheck.addEventListener('click', async () => {
+        dmRecheck.disabled = true;
+        dmRecheck.textContent = 'Checking…';
+        try {
+            const res = await fetch('/api/instagram/delivery/check', { method: 'POST' });
+            if (res.ok) renderDelivery(await res.json());
+        } catch (err) {
+            showUiError(`Could not check DM delivery: ${err.message}`);
+        } finally {
+            dmRecheck.disabled = false;
+            dmRecheck.textContent = 'Check again';
+        }
+    });
+
     // ---------- processing queue: renumber and pause single reels ----------
     const qPanel = $('qPanel');
     const qList = $('qList');
@@ -935,6 +988,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // Items are keyed "reel:<shortcode>" or "upload:<filename>".
     const igList = $('igList');
     const igLive = $('igLive');
+    refreshDelivery();
     const IG_LIST_MS = 4000;
     let knownReels = null;      // reel keys seen so far; null until the first load
     let reelRows = '';          // last rendered list, as JSON
