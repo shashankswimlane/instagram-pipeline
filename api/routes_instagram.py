@@ -78,6 +78,10 @@ async def list_reels():
             "described": r.get("described"),
             "prompt_ok": r.get("prompt_ok"),
             "pending": bool(r.get("pending")) and r.get("status") == "done",
+            # "hashtag" = found by the hashtag tool (8020) and approved there; "dm" = sent by DM
+            "source": r.get("source") or "dm",
+            "buckets": [b for b in (r.get("buckets") or "").split(",") if b],
+            "category": r.get("category") or "",
             # pipeline thumbs for old reels point at its own /media; only keyframes are served here
             "thumb": thumb if thumb and thumb.startswith("/static/") else None,
         })

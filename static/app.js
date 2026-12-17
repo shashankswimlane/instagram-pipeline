@@ -1209,9 +1209,12 @@ document.addEventListener('DOMContentLoaded', () => {
             const thumb = r.thumb
                 ? `<img class="ig-thumb" src="${esc(r.thumb)}" alt="" loading="lazy">`
                 : `<span class="ig-thumb">${r.kind === 'reel' ? '🎞️' : '🎬'}</span>`;
-            const src = r.kind === 'reel'
-                ? '<span class="ig-src reel" title="Source: sent to your Instagram account by DM">Instagram</span>'
-                : '<span class="ig-src upload" title="Source: uploaded on this page">Upload</span>';
+            const tags = (r.buckets || []).map((b) => '#' + b).join(' ');
+            const src = r.kind !== 'reel'
+                ? '<span class="ig-src upload" title="Source: uploaded on this page">Upload</span>'
+                : r.source === 'hashtag'
+                    ? `<span class="ig-src reel" title="Source: found by hashtag on 8020 and approved there${r.category ? ' · ' + esc(r.category) : ''}">${esc(tags || 'Hashtag')}</span>`
+                    : '<span class="ig-src reel" title="Source: sent to your Instagram account by DM">Instagram DM</span>';
             const statusTip = pendingRow ? `Description pending: ${r.described ?? 0} of ${r.shots} shots are described. Use Resume to finish it`
                 : ({ done: 'Done: fully analysed. Click the reel to see it', failed: 'Failed: the analysis stopped. Open the reel to see why',
                     new: 'Saved: not analysed yet', queued: 'Queued: waiting for its turn', processing: 'Analysing now',
