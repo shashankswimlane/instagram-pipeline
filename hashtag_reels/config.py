@@ -49,6 +49,9 @@ def load_settings() -> dict:
         "page_limit": max(1, min(50, int(get("HR_PAGE_LIMIT", "50")))),
         # top_media has no Reels until 16 Feb 2027; also look in recent_media.
         "recent_fallback": get("HR_RECENT_FALLBACK", "1") != "0",
+        # Items of top_media to check per hashtag (cap 200). Until Reels join
+        # top_media (16 Feb 2027) one page is enough; raise it to 200 then.
+        "top_media_scan": max(1, min(200, int(get("HR_TOP_MEDIA_SCAN", "50")))),
         # The 8010 pipeline that downloads + hands reels to 8000 for shot detailing.
         "pipeline_url": get("HR_PIPELINE_URL", "http://127.0.0.1:8010").rstrip("/"),
         "send_to_pipeline": get("HR_SEND_TO_PIPELINE", "1") != "0",

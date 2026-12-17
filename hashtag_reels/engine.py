@@ -401,7 +401,9 @@ class Engine:
                 if source != "top_media":
                     self.log("info", f"#{tag}: top_media gave {len(res['reels'])} video(s), "
                                      f"trying recent_media (same hashtag, no new quota)")
-                found = self._page_videos(fetch, hashtag_id, limit, source, res)
+                cap = (self.settings.get("top_media_scan", MAX_RESULTS_PER_HASHTAG)
+                       if source == "top_media" else MAX_RESULTS_PER_HASHTAG)
+                found = self._page_videos(fetch, hashtag_id, limit, source, res, cap)
                 res["sources"][source] = found
         except Interrupted:
             res["status"] = "interrupted"
@@ -423,21 +425,30 @@ class Engine:
             self.log("warn", f"#{tag}: {res['note']}")
         return res
 
-    def _page_videos(self, fetch, hashtag_id: str, limit: int, source: str, res: dict) -> int:
-        """Page one edge until 5 VIDEO items in total or 200 items from this edge."""
+    def _page_videos(self, fetch, hashtag_id: str, limit: int, source: str, res: dict,
+                     cap: int = MAX_RESULTS_PER_HASHTAG) -> int:
+        """Page one edge until 5 VIDEO items in total or `cap` items from this edge.
+
+        Within each page the VIDEO items are ranked before the 5 are taken:
+        ones Meta gives a media_url for first (only those can go on to the
+        8010 pipeline), then by likes + comments. It costs no extra request."""
         after, scanned, found = None, 0, 0
         seen = {r["id"] for r in res["reels"]}
-        while len(res["reels"]) < REELS_PER_HASHTAG and scanned < MAX_RESULTS_PER_HASHTAG:
+        cap = max(1, min(cap, MAX_RESULTS_PER_HASHTAG))
+        while len(res["reels"]) < REELS_PER_HASHTAG and scanned < cap:
             if self._pause.is_set():
                 res["status"] = "interrupted"
                 break
-            page = fetch(hashtag_id, min(limit, MAX_RESULTS_PER_HASHTAG - scanned), after)
+            page = fetch(hashtag_id, min(limit, cap - scanned), after)
             items = page.get("data") or []
             res["pages"] += 1
             res["scanned"] += len(items)
             scanned += len(items)
-            for item in items:
-                if item.get("media_type") == "VIDEO" and item.get("id") not in seen:
+            videos = [i for i in items if i.get("media_type") == "VIDEO"]
+            videos.sort(key=lambda i: (not i.get("media_url"),
+                                       -((i.get("like_count") or 0) + (i.get("comments_count") or 0))))
+            for item in videos:
+                if item.get("id") not in seen:
                     reel = {k: item.get(k) for k in (
                         "id", "permalink", "caption", "timestamp", "like_count", "comments_count",
                         "media_url", "media_type")}
