@@ -4,119 +4,608 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Reel Mood Board</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bagel+Fat+One&family=Bricolage+Grotesque:opsz,wght@12..96,300..800&display=swap" rel="stylesheet">
 <style>
-  :root { --bg:#f6f5f2; --card:#fff; --ink:#1d2427; --muted:#6b7378; --line:#e4e1da; --accent:#2f3e46; --warn:#b4541a; --warnbg:#fcebdd; --ok:#2f7d4f; }
+  :root {
+    --bg:#f7f6f2; --card:#ffffff; --ink:#16211e; --muted:#68736e; --line:#e7e4dc;
+    --accent:#24443c; --accent-2:#346b5b; --accent-soft:#eaf2ee;
+    --dm:#2563eb; --dm-bg:#e7efff; --inbox:#7c3aed; --inbox-bg:#f1e9fe; --up:#b45309; --up-bg:#fdf0dc;
+    --ok:#15803d; --ok-bg:#e7f6ec; --warn:#b4541a; --warnbg:#fcebdd;
+    --shadow:0 1px 2px rgba(22,33,30,.05), 0 8px 24px -16px rgba(22,33,30,.35);
+  }
   * { box-sizing:border-box; }
-  body { margin:0; font:14px/1.45 Arial, Helvetica, sans-serif; background:var(--bg); color:var(--ink); }
-  header { position:sticky; top:0; z-index:5; background:var(--bg); border-bottom:1px solid var(--line); padding:14px 28px 10px; }
-  .top { display:flex; align-items:center; gap:18px; flex-wrap:wrap; }
-  h1 { font-size:20px; margin:0; letter-spacing:.2px; }
-  .stats { color:var(--muted); font-size:13px; }
+  body {
+    margin:0; background:var(--bg); color:var(--ink);
+    font:14px/1.5 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
+    -webkit-font-smoothing:antialiased;
+  }
+  h1,h2,h3 { font-family:'Outfit', 'Inter', sans-serif; }
+
+  /* ---------- header ---------- */
+  header {
+    position:relative; z-index:6;
+    background:rgba(247,246,242,.86); backdrop-filter:blur(10px);
+    border-bottom:1px solid var(--line);
+    padding:14px 28px 12px;
+  }
+  .top { display:flex; align-items:center; gap:16px; flex-wrap:wrap; }
+  .title-wrap { display:flex; align-items:center; gap:12px; }
+  .mark {
+    width:42px; height:42px; border-radius:12px; display:grid; place-items:center; font-size:20px;
+    background:linear-gradient(135deg, var(--accent), var(--accent-2));
+    color:#fff; box-shadow:0 6px 16px -8px var(--accent-2);
+  }
+  h1 { font-size:20px; margin:0; letter-spacing:.1px; font-weight:700; }
+  .tagline { margin:1px 0 0; font-size:12.5px; color:var(--muted); }
   .actions { margin-left:auto; display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
-  button, .btn { font:inherit; font-size:13px; border:1px solid var(--accent); background:var(--accent); color:#fff; border-radius:6px; padding:6px 12px; cursor:pointer; text-decoration:none; }
-  button.ghost, .btn.ghost { background:transparent; color:var(--accent); }
+
+  button, .btn {
+    font:inherit; font-size:13px; font-weight:500;
+    border:1px solid var(--accent); background:var(--accent); color:#fff;
+    border-radius:8px; padding:7px 13px; cursor:pointer; text-decoration:none;
+    display:inline-flex; align-items:center; gap:6px; transition:transform .08s ease, background .15s ease, box-shadow .15s ease;
+  }
+  button:hover, .btn:hover { background:var(--accent-2); border-color:var(--accent-2); }
+  button:active, .btn:active { transform:translateY(1px); }
+  button.ghost, .btn.ghost { background:#fff; color:var(--accent); border-color:var(--line); }
+  button.ghost:hover, .btn.ghost:hover { background:var(--accent-soft); border-color:#cfe0d8; }
   button:disabled { opacity:.5; cursor:default; }
-  select, input[type=url] { font:inherit; font-size:13px; padding:5px 6px; border:1px solid var(--line); border-radius:6px; background:#fff; }
+
+  /* ---------- stat filters ---------- */
+  .statbar { display:grid; grid-template-columns:repeat(auto-fit, minmax(156px, 1fr)); gap:10px; margin-top:14px; }
+  .stat {
+    appearance:none; text-align:left; cursor:pointer; display:flex; flex-direction:column; align-items:flex-start;
+    gap:2px; height:auto; min-height:0; line-height:1.2;
+    background:rgba(255,233,244,.05); border:1px solid var(--line); border-radius:16px;
+    padding:10px 14px 11px; color:var(--muted); box-shadow:none; font-weight:500;
+    transition:background .15s ease, border-color .15s ease, transform .12s ease;
+  }
+  .stat b { font-size:23px; line-height:1.05; font-weight:800; color:var(--ink); font-variant-numeric:tabular-nums; }
+  .stat span { font-size:11.5px; letter-spacing:.15px; }
+  .stat:hover { background:rgba(255,216,77,.1); border-color:rgba(255,216,77,.45); transform:translateY(-2px); }
+  .stat:focus-visible { outline:2px solid var(--mango); outline-offset:2px; }
+  .stat[aria-pressed="true"] { background:var(--mango); border-color:var(--mango); color:var(--dark); }
+  .stat[aria-pressed="true"] b { color:var(--dark); }
+  .stat.info { cursor:default; }
+  .stat.info:hover { transform:none; background:rgba(255,233,244,.05); border-color:var(--line); }
+  .stat.info b { font-size:15px; padding-top:6px; white-space:nowrap; }
+  .stat.warn b { color:var(--warn); } .stat.dm b { color:var(--dm); } .stat.up b { color:var(--up); }
+  .stat[aria-pressed="true"].warn b, .stat[aria-pressed="true"].dm b, .stat[aria-pressed="true"].up b { color:var(--dark); }
+
+  .filterbar { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:10px; font-size:12.5px; color:var(--muted); }
+  .filterbar b { color:var(--ink); font-weight:700; }
+  .filterbar button { font-size:11.5px; padding:3px 10px; height:auto; }
+
+  .pop {
+    position:fixed; z-index:40; width:274px; background:#2f0d3a; border:1px solid var(--line);
+    border-radius:14px; padding:8px; box-shadow:0 20px 44px -18px rgba(0,0,0,.9);
+  }
+  .pop[hidden] { display:none; }
+  .pop-title { font-size:10.5px; text-transform:uppercase; letter-spacing:.9px; color:var(--muted); padding:4px 8px 6px; }
+  .pop-row {
+    display:flex; justify-content:space-between; align-items:center; gap:10px; width:100%; height:auto;
+    appearance:none; background:transparent; border:0; border-radius:9px; padding:7px 9px;
+    color:var(--ink); font-size:12.5px; font-weight:600; text-align:left; cursor:pointer; box-shadow:none;
+  }
+  .pop-row:hover { background:rgba(255,216,77,.16); }
+  .pop-row em { font-style:normal; color:var(--muted); font-weight:600; font-size:11.5px; }
+
   .chips { display:flex; gap:6px; flex-wrap:wrap; margin-top:10px; }
-  .chip { border:1px solid var(--line); background:#fff; border-radius:14px; padding:3px 10px; font-size:12px; cursor:pointer; color:var(--ink); }
+  .chip {
+    border:1px solid var(--line); background:#fff; border-radius:20px;
+    padding:4px 11px; font-size:12px; cursor:pointer; color:var(--ink); font-weight:500;
+    transition:background .12s ease, color .12s ease, border-color .12s ease;
+  }
+  .chip:hover { border-color:#cfe0d8; background:var(--accent-soft); }
   .chip.on { background:var(--accent); color:#fff; border-color:var(--accent); }
   .strip { margin-top:8px; font-size:12px; color:var(--muted); min-height:16px; }
-  main { padding:18px 28px 60px; display:grid; grid-template-columns:repeat(auto-fill, minmax(430px, 1fr)); gap:10px 22px; align-items:start; }
-  main > .empty { grid-column:1 / -1; }
-  section.cat { margin-bottom:22px; }
-  section.cat > h2 { font-size:17px; margin:0 0 12px; display:flex; align-items:baseline; gap:8px; }
-  section.cat > h2 small { color:var(--muted); font-weight:normal; font-size:13px; }
-  .subs { display:grid; gap:14px; }
-  .sub { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 16px; }
-  .sub h3 { margin:0; font-size:15px; display:flex; gap:8px; align-items:center; }
-  .badge { font-size:11px; padding:1px 7px; border-radius:9px; background:#eef1f2; color:var(--accent); font-weight:normal; }
+  .legend { margin-top:4px; font-size:11.5px; color:var(--muted); display:flex; gap:14px; flex-wrap:wrap; }
+  .legend span { display:inline-flex; align-items:center; gap:5px; }
+  .dot { width:8px; height:8px; border-radius:50%; display:inline-block; }
+
+  /* ---------- search ---------- */
+  .searchrow { display:flex; gap:8px; align-items:center; margin-top:12px; }
+  .searchbox {
+    position:relative; flex:1; display:flex; align-items:center; min-width:0;
+    background:#fff; border:1px solid var(--line); border-radius:10px; padding:0 36px 0 34px;
+    height:38px; box-shadow:var(--shadow); transition:border-color .15s ease, box-shadow .15s ease;
+  }
+  .searchbox:focus-within { border-color:var(--accent-2); box-shadow:0 0 0 3px rgba(52,107,91,.12); }
+  .searchbox .sicon { position:absolute; left:11px; font-size:13px; color:var(--muted); pointer-events:none; }
+  .searchbox input {
+    border:0; outline:0; background:transparent; width:100%; font:inherit; font-size:13px; color:var(--ink);
+  }
+  .searchbox input::-webkit-search-cancel-button { display:none; }
+  .searchbox .clear {
+    position:absolute; right:7px; border:0; background:#eef2ef; color:#4b5752; border-radius:50%;
+    width:22px; height:22px; padding:0; font-size:12px; line-height:1; display:grid; place-items:center;
+  }
+  .searchbox .clear:hover { background:#e0e7e3; }
+  #searchBtn { height:38px; }
+  .search-hit { font-size:12.5px; color:var(--muted); margin-top:8px; }
+  .search-hit b { color:var(--ink); }
+  .score { font-size:10px; font-weight:700; color:#0b6b4f; background:rgba(231,246,236,.95); border-radius:6px; padding:2px 6px; }
+  .ping { margin-left:8px; }
+  .new-toast {
+    position:fixed; right:18px; bottom:18px; z-index:60; display:none; align-items:center; gap:8px;
+    background:#12211c; color:#eaf3ef; border:1px solid rgba(255,255,255,.16); border-radius:12px;
+    padding:10px 14px; box-shadow:0 12px 32px rgba(0,0,0,.38); font-size:13px; cursor:pointer;
+  }
+  .new-toast b { color:#7ef0bc; }
+  .new-toast:hover { background:#1a2f28; }
+  .new-toast .go { font-size:11.5px; font-weight:700; color:#0f2e22; background:#7ef0bc; border-radius:7px; padding:3px 8px; }
+  body.searching .chips, body.searching .legend { display:none; }
+  body.searching .search-hit { margin-top:6px; }
+  body.searching header { position:static; }
+
+  /* ---------- board ---------- */
+  main {
+    max-width:1500px; margin:0 auto; padding:22px 28px 80px;
+  }
+  main > .empty { }
+  section.cat { margin:0 0 34px; scroll-margin-top:16px; }
+  section.cat > h2 {
+    font-size:22px; margin:0 0 14px; display:flex; align-items:center; gap:10px;
+    padding-bottom:9px; border-bottom:1px solid var(--line); font-weight:700;
+  }
+  section.cat > h2 small { color:var(--muted); font-weight:500; font-size:12.5px; }
+  .subs { display:grid; gap:16px; }
+  .sub {
+    background:var(--card); border:1px solid var(--line); border-radius:20px;
+    padding:18px 20px 20px; box-shadow:var(--shadow); transition:box-shadow .15s ease, transform .15s ease;
+  }
+  .sub:hover { box-shadow:0 2px 4px rgba(22,33,30,.05), 0 16px 30px -20px rgba(22,33,30,.45); }
+  .sub h3 { margin:0; font-size:15px; display:flex; gap:8px; align-items:center; flex-wrap:wrap; font-weight:600; }
+  .badge { font-size:11px; padding:2px 8px; border-radius:9px; background:var(--accent-soft); color:var(--accent); font-weight:600; }
   .badge.prop { background:var(--warnbg); color:var(--warn); }
-  .desc { color:var(--muted); font-size:12.5px; margin:4px 0 8px; }
-  .pal { display:flex; gap:3px; margin:6px 0; }
-  .pal span { width:22px; height:14px; border-radius:3px; border:1px solid rgba(0,0,0,.08); }
-  .theme { font-size:12.5px; margin:4px 0; }
-  .params { display:flex; flex-wrap:wrap; gap:4px; margin:6px 0 10px; }
-  .params span { font-size:11.5px; background:#f1efe9; border-radius:4px; padding:2px 6px; }
-  .reels { display:grid; grid-template-columns:repeat(auto-fill, minmax(96px, 1fr)); gap:8px; }
-  .reel { position:relative; display:block; aspect-ratio:9/16; border-radius:7px; overflow:hidden; background:#ddd; color:#fff; text-decoration:none; }
+  .desc { color:var(--muted); font-size:12.5px; margin:5px 0 8px; }
+  .theme { font-size:12.5px; margin:5px 0; color:#33403b; }
+  .params { display:flex; flex-wrap:wrap; gap:4px; margin:7px 0 11px; }
+  .params span { font-size:11.5px; background:#f2f0ea; border-radius:5px; padding:2px 7px; color:#3d4a45; }
+
+  .reels { display:grid; grid-template-columns:repeat(auto-fill, minmax(168px, 1fr)); gap:14px; margin-top:12px; }
+  .reel {
+    position:relative; display:block; aspect-ratio:2/3; border-radius:14px; overflow:hidden;
+    background:#dcdcd6; color:#fff; text-decoration:none; box-shadow:0 4px 12px -8px rgba(0,0,0,.5);
+    transition:transform .12s ease;
+  }
+  .reel:hover { transform:translateY(-2px); }
   .reel img { width:100%; height:100%; object-fit:cover; display:block; }
-  .reel .cap { position:absolute; left:0; right:0; bottom:0; padding:16px 6px 5px; font-size:11px; background:linear-gradient(transparent, rgba(0,0,0,.75)); }
-  .reel .conf { position:absolute; top:5px; right:5px; font-size:10.5px; background:rgba(0,0,0,.6); padding:1px 5px; border-radius:6px; }
-  .reel .flag { position:absolute; top:5px; left:5px; font-size:10.5px; background:var(--warn); padding:1px 5px; border-radius:6px; }
-  .reel .new { position:absolute; top:24px; left:5px; font-size:10.5px; background:var(--ok); padding:1px 5px; border-radius:6px; }
-  .reel.fresh { outline:3px solid var(--ok); }
-  .tip { display:none; position:fixed; z-index:10; max-width:340px; background:#1d2427; color:#fff; font-size:12px; padding:9px 11px; border-radius:7px; pointer-events:none; }
-  .empty { color:var(--muted); padding:40px 0; text-align:center; }
-  dialog { border:1px solid var(--line); border-radius:10px; padding:18px 20px; width:380px; }
-  dialog label { display:block; font-size:12.5px; margin:10px 0 3px; color:var(--muted); }
-  dialog input[type=url], dialog select, dialog input[type=file] { width:100%; }
-  .row { display:flex; gap:8px; justify-content:flex-end; margin-top:16px; }
+  .reel .cap {
+    position:absolute; left:0; right:0; bottom:0; padding:18px 7px 6px;
+    background:linear-gradient(transparent, rgba(0,0,0,.8));
+    display:flex; flex-direction:column; gap:2px; min-width:0;
+  }
+  .reel .rid {
+    font-size:11px; font-weight:600; letter-spacing:.2px; text-shadow:0 1px 2px rgba(0,0,0,.6);
+    min-width:0; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; display:block;
+  }
+  .reel .pub { font-size:10px; color:rgba(255,255,255,.82); }
+  .tags { position:absolute; top:6px; left:6px; display:flex; flex-direction:column; gap:4px; align-items:flex-start; max-width:calc(100% - 46px); }
+  .reel .src {
+    font-size:9.5px; font-weight:700; letter-spacing:.2px; padding:2px 6px; border-radius:6px;
+    backdrop-filter:blur(2px); white-space:nowrap; max-width:100%; overflow:hidden; text-overflow:ellipsis;
+  }
+  .src-dm    { background:var(--dm-bg);    color:var(--dm); }
+  .src-inbox { background:var(--inbox-bg); color:var(--inbox); }
+  .src-up    { background:var(--up-bg);    color:var(--up); }
+  .reel .conf {
+    position:absolute; top:6px; right:6px; font-size:10px; font-weight:600;
+    background:rgba(0,0,0,.62); padding:2px 6px; border-radius:6px;
+  }
+  .reel .flag { font-size:9.5px; font-weight:700; background:var(--warn); color:#fff; padding:2px 6px; border-radius:6px; }
+  .reel .new  { font-size:9.5px; font-weight:700; background:var(--ok); color:#fff; padding:2px 6px; border-radius:6px; }
+  .reel.fresh { outline:3px solid var(--ok); outline-offset:-1px; }
+
+  .tip {
+    display:none; position:fixed; z-index:20; max-width:360px; background:#16211e; color:#fff;
+    font-size:12px; line-height:1.5; padding:10px 12px; border-radius:9px; pointer-events:none;
+    box-shadow:0 12px 30px -12px rgba(0,0,0,.6);
+  }
+  .empty { color:var(--muted); padding:50px 0; text-align:center; }
+
+  /* ---------- dialog ---------- */
+  dialog { border:1px solid var(--line); border-radius:14px; padding:20px 22px; width:440px; max-width:92vw; max-height:88vh; overflow:auto; box-shadow:0 24px 60px -24px rgba(0,0,0,.4); }
+  dialog::backdrop { background:rgba(22,33,30,.35); backdrop-filter:blur(2px); }
+  dialog label { display:block; font-size:12.5px; margin:11px 0 4px; color:var(--muted); font-weight:500; }
+  dialog input[type=url], dialog select, dialog input[type=file] { width:100%; font:inherit; font-size:13px; padding:7px 8px; border:1px solid var(--line); border-radius:8px; background:#fff; }
+  .row { display:flex; gap:8px; justify-content:flex-end; margin-top:18px; }
+  .dlg-head { display:flex; align-items:center; gap:9px; font-family:'Outfit',sans-serif; font-size:16px; font-weight:700; }
+  .path-box {
+    font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size:12px;
+    background:#f2f0ea; border:1px solid var(--line); border-radius:8px;
+    padding:9px 10px; margin:8px 0 4px; word-break:break-all; color:#2c3a34;
+  }
+  .kb { font-size:12.5px; color:var(--muted); }
+  .kb li { margin:4px 0; }
+  .sync-note {
+    margin-top:12px; font-size:12px; color:var(--muted); background:var(--accent-soft);
+    border:1px solid #d3e5dc; border-radius:9px; padding:9px 11px;
+  }
+  .flag-yellow { display:inline-block; width:10px; height:10px; border-radius:2px; background:#fde68a; border:1px solid #eab308; vertical-align:-1px; margin-right:4px; }
+
+  @media (max-width:640px) {
+    header { padding:12px 16px 10px; }
+    main { padding:16px 16px 60px; }
+    .tagline { display:none; }
+    h1 { font-size:18px; }
+    .statbar { grid-template-columns:repeat(2, minmax(0, 1fr)); }
+    .stat.info { grid-column:1 / -1; }
+    .reels { grid-template-columns:repeat(auto-fill, minmax(134px, 1fr)); gap:10px; }
+    .sub { padding:14px; border-radius:16px; }
+    section.cat > h2 { font-size:19px; }
+  }
+
+  /* ===== loud plum skin (visual reference: loudmango.ai) ===== */
+  :root {
+    --bg:#2a0b33; --card:#3a1146; --ink:#ffe9f4; --muted:rgba(255,233,244,.66); --line:rgba(255,233,244,.13);
+    --accent:#ffd84d; --accent-2:#ffc61a; --accent-soft:rgba(255,216,77,.12);
+    --mango:#ffd84d; --mango-deep:#c99a12; --pink:#ff6b9a; --dark:#14162b;
+    --chrome:linear-gradient(#ffffff, #cfd6df 48%, #8d98a6 52%, #eef2f7);
+    --dm:#9be7ff; --dm-bg:rgba(155,231,255,.18); --inbox:#d7b4ff; --inbox-bg:rgba(215,180,255,.18); --up:#ffb35c; --up-bg:rgba(255,179,92,.2);
+    --ok:#7ee2a8; --ok-bg:rgba(126,226,168,.15); --warn:#ff8a5c; --warnbg:rgba(255,138,92,.16);
+    --shadow:0 18px 40px -26px rgba(0,0,0,.85);
+  }
+  body { font-family:'Bricolage Grotesque', system-ui, sans-serif; background:var(--bg); color:var(--ink); }
+  h1,h2,h3 { font-family:'Bricolage Grotesque', system-ui, sans-serif; }
+  header { background:rgba(42,11,51,.9); border-bottom:1px solid var(--line); }
+  h1 { font-family:'Bagel Fat One', system-ui, sans-serif; font-weight:400; font-size:30px; line-height:1;
+       text-shadow:0 2px 0 #8a6e94, 0 4px 0 #6d5277; letter-spacing:0; }
+  h1 span { color:var(--mango); text-shadow:0 2px 0 #a98314, 0 4px 0 #7f620d; }
+  .tagline { color:var(--muted); margin-top:6px; }
+  .mark { background:var(--pink); border-radius:16px; transform:rotate(-6deg); box-shadow:0 4px 0 #b8456c; }
+  button, .btn { border-radius:999px; font-weight:700; border:0; background:var(--mango); color:var(--dark);
+                 box-shadow:0 3px 0 var(--mango-deep); }
+  button:hover, .btn:hover { background:#ffe27a; }
+  button:active, .btn:active { transform:translateY(2px); box-shadow:0 1px 0 var(--mango-deep); }
+  button.ghost, .btn.ghost { background:var(--chrome); color:var(--dark); border:0; box-shadow:0 2px 10px rgba(0,0,0,.3); }
+  button.ghost:hover, .btn.ghost:hover { background:var(--chrome); filter:brightness(1.07); }
+  .stat { background:rgba(255,233,244,.06); border-color:var(--line); border-radius:16px; box-shadow:none; }
+  .stat b { color:var(--ink); }
+  .stat.warn b { color:var(--warn); } .stat.dm b { color:var(--dm); } .stat.up b { color:var(--up); }
+  .chip { background:rgba(255,233,244,.06); border-color:var(--line); color:var(--ink); border-radius:999px; }
+  .chip:hover { background:rgba(255,216,77,.14); border-color:rgba(255,216,77,.4); }
+  .chip.on { background:var(--mango); color:var(--dark); border-color:var(--mango); }
+  .searchbox { background:rgba(255,233,244,.07); border:1.5px solid var(--line); border-radius:999px; box-shadow:none; height:42px; }
+  .searchbox:focus-within { border-color:var(--mango); box-shadow:0 0 0 3px rgba(255,216,77,.18); }
+  .searchbox input { color:var(--ink); }
+  .searchbox input::placeholder { color:rgba(255,233,244,.45); }
+  .searchbox .clear { background:rgba(255,233,244,.14); color:var(--ink); box-shadow:none; }
+  #searchBtn { height:42px; padding:0 20px; }
+  .search-hit a, .strip a { color:var(--mango); }
+  section.cat > h2 { border-bottom:1.5px dashed rgba(255,233,244,.18); font-weight:800; font-size:19px; }
+  .sub { background:var(--card); border:1.5px solid rgba(255,233,244,.1); border-radius:24px; }
+  .sub:hover { box-shadow:0 22px 44px -26px rgba(0,0,0,.95); transform:translateY(-1px); }
+  .sub h3 { font-weight:800; }
+  .badge { background:rgba(255,216,77,.16); color:var(--mango); border-radius:999px; }
+  .badge.prop { background:rgba(255,107,154,.18); color:#ff9cbc; }
+  .theme { color:rgba(255,233,244,.86); }
+  .params span { background:rgba(255,233,244,.08); color:var(--ink); border-radius:999px; padding:2px 9px; }
+  .reel { border-radius:16px; background:#1d0724; box-shadow:0 8px 18px -10px rgba(0,0,0,.8); }
+  .reel:hover { transform:translateY(-3px) rotate(-1deg); }
+  .reel .src { color:var(--dark); }
+  .src-dm { background:var(--dm); } .src-inbox { background:var(--inbox); } .src-up { background:var(--up); }
+  .reel .flag { background:var(--pink); color:var(--dark); }
+  .reel .new { background:var(--mango); color:var(--dark); }
+  .reel.fresh { outline-color:var(--mango); }
+  .tip { background:#14162b; border:1px solid rgba(255,233,244,.15); }
+  dialog { background:var(--card); color:var(--ink); border:1.5px solid var(--line); border-radius:24px; }
+  dialog::backdrop { background:rgba(20,4,26,.6); }
+  dialog input[type=url], dialog select, dialog input[type=file] { background:rgba(255,233,244,.07); color:var(--ink); border-color:var(--line); border-radius:12px; }
+  dialog select option { background:var(--card); }
+  .path-box { background:rgba(255,233,244,.07); color:var(--ink); border-color:var(--line); }
+  .sync-note { background:rgba(255,216,77,.1); border-color:rgba(255,216,77,.3); color:var(--ink); }
+  .empty { color:var(--muted); }
+  .reel .acts { position:absolute; top:6px; right:6px; display:flex; gap:5px; z-index:2; }
+  .reel .act { width:26px; height:26px; border-radius:50%; display:grid; place-items:center; cursor:pointer;
+    background:var(--chrome); box-shadow:0 2px 6px rgba(0,0,0,.45); transition:transform .1s ease; }
+  .reel .act:hover { transform:scale(1.12); }
+  .reel .act:focus-visible { outline:2px solid var(--mango); outline-offset:1px; }
+  .reel .act.off { opacity:.4; cursor:default; filter:grayscale(1); }
+  .reel .act.off:hover { transform:none; }
+  .reel .capline { display:flex; align-items:center; justify-content:space-between; gap:4px; }
+  .reel .cap .conf { position:static; font-size:10px; }
+  .tags { max-width:calc(100% - 70px); }
+
+  /* ===== button polish ===== */
+  button, .btn { height:36px; padding:0 16px; font-size:13px; font-weight:700; line-height:1; letter-spacing:.01em;
+    background:linear-gradient(180deg,#ffe27a,var(--mango)); color:var(--dark); border:0;
+    box-shadow:0 3px 0 var(--mango-deep), 0 8px 18px -8px rgba(255,216,77,.5);
+    transition:transform .12s ease, background .15s ease, border-color .15s ease, box-shadow .15s ease; }
+  button:hover, .btn:hover { background:linear-gradient(180deg,#ffeaa0,#ffdf66); transform:translateY(-1px); }
+  button.ghost, .btn.ghost { background:rgba(255,233,244,.08); color:var(--ink); border:1.5px solid rgba(255,233,244,.22); box-shadow:none; filter:none; }
+  button.ghost:hover, .btn.ghost:hover { background:rgba(255,216,77,.14); border-color:rgba(255,216,77,.6); color:#fff3c4; filter:none; }
+  button:focus-visible, .btn:focus-visible { outline:2px solid var(--mango); outline-offset:2px; }
+  .searchbox .clear { height:22px; padding:0; box-shadow:none; }
+  #searchBtn { height:42px; }
+
+  /* card actions: Instagram + mango */
+  .reel .acts { top:7px; right:7px; gap:6px; }
+  .reel .act { width:28px; height:28px; border-radius:50%; display:grid; place-items:center;
+    border:2px solid rgba(255,255,255,.9); box-shadow:0 4px 10px rgba(0,0,0,.45);
+    transition:transform .12s ease, box-shadow .12s ease; }
+  .reel .act-ig { background:radial-gradient(circle at 30% 107%, #fdf497 0%, #fdf497 5%, #fd5949 45%, #d6249f 60%, #285aeb 90%); }
+  .reel .act-lm { background:#2a0b33; }
+  .reel .act-edit { background:var(--mango, #ffd84d); color:#2a0b33; font-size:14px; font-weight:800; }
+  .reel .edited { font-size:9.5px; font-weight:700; background:#a7f3d0; color:#14301f; padding:2px 6px; border-radius:6px; }
+  dialog textarea { width:100%; font:inherit; font-size:13px; padding:8px 10px; border:1px solid var(--line); border-radius:12px;
+    background:rgba(255,233,244,.07); color:var(--ink); resize:vertical; box-sizing:border-box; }
+  dialog select optgroup { background:var(--card); color:var(--ink); }
+  .approve-btn { background:#a7f3d0 !important; color:#14301f !important; border-color:#a7f3d0 !important; }
+  .reel .act-ok { background:#a7f3d0; color:#14301f; font-size:15px; font-weight:900; }
+  .reel .edited.ok { background:#a7f3d0; }
+  .bucket-err { color:#f4b183; font-size:12.5px; min-height:16px; margin-top:8px; }
+  .reel .act:hover { transform:translateY(-1px) scale(1.1); box-shadow:0 6px 14px rgba(0,0,0,.55), 0 0 0 3px rgba(255,216,77,.35); }
+  .reel .act.off { opacity:.45; filter:grayscale(1); box-shadow:none; }
+  .reel .tags { top:42px; left:7px; max-width:calc(100% - 14px); }
+  /* occasion / format tag filters */
+  .tagrows { display:flex; flex-direction:column; gap:6px; margin-top:8px; }
+  .tagrow { display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
+  .tagrow .lbl { font-size:11px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); min-width:72px; }
+  .tchip { font-size:12px; padding:4px 11px; border-radius:999px; cursor:pointer; user-select:none;
+    border:1.5px dashed rgba(255,233,244,.28); color:var(--ink); background:transparent; }
+  .tchip:hover { border-color:rgba(255,216,77,.6); background:rgba(255,216,77,.1); }
+  .tchip.on { background:var(--pink, #ff6b9a); border:1.5px solid var(--pink, #ff6b9a); color:#fff; }
+  body.searching .tagrows { display:none; }
+  .reel .occ { background:rgba(255,107,154,.92); color:#fff; }
 </style>
 </head>
 <body>
 <header>
   <div class="top">
-    <h1>Reel Mood Board</h1>
-    <div class="stats" id="stats">Loading…</div>
+    <div class="title-wrap">
+      <div class="mark">🥭</div>
+      <div>
+        <h1>mood<span>board</span></h1>
+        <p class="tagline">Every reel, auto-categorized from its shot analysis</p>
+      </div>
+    </div>
     <div class="actions">
       <button class="ghost" id="bulkBtn" title="Categorize every analyzed reel that is not in the workbook yet">Process new reels</button>
       <button class="ghost" id="uploadBtn">Upload a reel</button>
-      <a class="btn" href="/api/catalog/workbook">Download workbook</a>
-      <a class="btn ghost" href="/">Analyzer</a>
+      <button class="ghost" id="excelBtn" title="Where the categorizing Excel lives and which columns you can edit">Excel guide</button>
+      <button class="btn" id="downloadBtn" title="Download the categorization workbook">⬇ Download workbook</button>
+      <a class="btn ghost" href="/" title="Back to the analyzer">← Analyzer</a>
     </div>
   </div>
+  <div class="statbar" id="statbar"></div>
+  <div class="filterbar" id="filterbar" hidden></div>
+  <div class="searchrow">
+    <div class="searchbox">
+      <span class="sicon">🔎</span>
+      <input id="searchInput" type="search" autocomplete="off"
+             placeholder="Find reels like… “jewellery”, “orange ethnic outfit”, “cricket”"
+             aria-label="Search reels by similarity">
+      <button type="button" class="clear" id="searchClear" hidden aria-label="Clear search">✕</button>
+    </div>
+    <button type="button" id="searchBtn">Search</button>
+  </div>
+  <div class="search-hit" id="searchHit" hidden></div>
   <div class="chips" id="chips"></div>
+  <div class="tagrows" id="tagrows"></div>
   <div class="strip" id="strip"></div>
+  <div class="legend">
+    <span><i class="dot" style="background:var(--dm)"></i> Instagram DM — sent to your account</span>
+    <span><i class="dot" style="background:var(--inbox)"></i> Inbox folder — dropped in reel_catalog/inbox</span>
+    <span><i class="dot" style="background:var(--up)"></i> Upload — uploaded here</span>
+  </div>
 </header>
 <main id="board"><div class="empty">Loading the mood board…</div></main>
 <div class="tip" id="tip"></div>
+<div class="new-toast" id="newToast" role="status" aria-live="polite"></div>
+<div class="pop" id="catPop" hidden></div>
 
 <dialog id="dlg">
   <form id="upForm" method="dialog">
-    <strong>Upload a reel</strong>
+    <div class="dlg-head">⬆ Upload a reel</div>
     <div class="desc">It is analyzed, categorized and added to the workbook and this board automatically.</div>
     <label>Video file</label><input type="file" name="file" accept="video/*" required>
-    <label>Upload status</label>
-    <select name="upload_status"><option>Upcoming</option><option>Uploaded</option></select>
+    <label>Publish state</label>
+    <select name="upload_status"><option value="Upcoming">Scheduled</option><option value="Uploaded">Published</option></select>
     <label>Reel link (optional, if already published)</label><input type="url" name="link" placeholder="https://www.instagram.com/reel/…">
     <div class="row"><button type="button" class="ghost" id="cancelUp">Cancel</button><button type="submit" id="sendUp">Upload</button></div>
   </form>
 </dialog>
 
+<dialog id="bucketDlg">
+  <form id="bucketForm" method="dialog">
+    <div class="dlg-head">✎ Change bucket</div>
+    <div class="desc" id="bucketWho"></div>
+    <label for="bucketSel">Move to</label>
+    <select id="bucketSel" required></select>
+    <label for="bucketWhy">Feedback <span style="opacity:.7">(why you change it; optional when you approve. Saved in Reviewer Notes)</span></label>
+    <textarea id="bucketWhy" rows="3" placeholder="e.g. The product is the necklace, not the outfit"></textarea>
+    <div class="bucket-err" id="bucketErr" role="alert"></div>
+    <div class="row">
+      <button type="button" class="ghost" id="bucketReset" hidden title="Remove your change and use the automatic pick again">Use auto pick</button>
+      <button type="button" class="ghost" id="bucketCancel">Cancel</button>
+      <button type="button" class="approve-btn" id="bucketApprove" title="Keep the reel in the bucket shown above">✓ Approve as is</button>
+      <button type="submit" id="bucketSave">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="excelDlg">
+  <div class="dlg-head">📊 The categorization Excel</div>
+  <div class="desc">This is the workbook the board is built from. Open it to see every parameter behind each reel's category.</div>
+  <label>File location</label>
+  <div class="path-box" id="wbPath">reel_catalog\Reel_Categorization.xlsx</div>
+  <div class="kb">Sheets: <b>Master Reel Database</b> (one row per reel), Parameter-to-Category Mapping, Category Master, Classification Rules, Dashboard &amp; Mood Board Index, Update Log.</div>
+  <div class="kb" style="margin-top:10px">Editable (yellow) columns — your changes are read back automatically:</div>
+  <ul class="kb">
+    <li><span class="flag-yellow"></span><b>Publish State</b> — Published / Scheduled (<b>Source</b> next to it shows Instagram DM, Inbox folder or Upload)</li>
+    <li><span class="flag-yellow"></span><b>Manual Primary Category</b> &amp; <b>Manual Subcategory</b> — override the auto pick</li>
+    <li><span class="flag-yellow"></span><b>Reviewer Notes</b> — free text</li>
+    <li><span class="flag-yellow"></span>Category Master <b>Status</b> / <b>Description</b></li>
+  </ul>
+  <div class="sync-note">Tip: save and close Excel, then press “Process new reels” here — the app re-reads your edits and refreshes the board.</div>
+  <div class="row">
+    <button type="button" class="ghost" id="closeExcel">Close</button>
+    <button type="button" class="btn" data-download-workbook>⬇ Download workbook</button>
+  </div>
+</dialog>
+
 <script>
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-let data = null, filter = "All", known = null;
+let data = null, filter = "All", known = null, searchState = null;
 const fresh = new Set();
+const reelIndex = new Map();   // id -> { category, sub, reel } for tooltips (board or search results)
+
+// Review notes without engine/vendor wording.
+function plainFlags(flags) {
+  return (flags || []).map(f => String(f)
+    .replace(/\s*\((?:Groq|vision)[^)]*\)/gi, "")
+    .replace(/^Rule check prefers/i, "Could also be")
+    .replace(/no visual description was available/i, "the visuals weren't described yet")).join("; ");
+}
+
+// Short card label for why a reel's category needs a look (the description itself is finished).
+function reviewLabel(flags) {
+  const f = (flags || []).join(" ");
+  if (/Proposed category|New category/i.test(f)) return "new category?";
+  if (/Rule check prefers/i.test(f)) return "check category";
+  if (/Low confidence/i.test(f)) return "unsure category";
+  if (/Thin evidence/i.test(f)) return "few details";
+  return "check category";
+}
 
 function minutesAgo(stamp) {
   if (!stamp) return 1e9;
-  const t = new Date(stamp.replace(" ", "T"));
+  const t = new Date(String(stamp).replace(" ", "T"));
   return (Date.now() - t.getTime()) / 60000;
+}
+
+// True origin of the reel (not its publish state): Instagram DM / Inbox folder / Upload.
+function sourceOf(r) {
+  const s = (r.source || "").trim();
+  if (s) return s;
+  return /instagram\.com\/reel\//.test(r.link || "") ? "Instagram DM" : "Upload";
+}
+function sourceBadge(r) {
+  const s = sourceOf(r);
+  if (s === "Instagram DM") return `<span class="src src-dm" title="Source: sent to your Instagram account by DM">📥 DM</span>`;
+  if (s === "Inbox folder") return `<span class="src src-inbox" title="Source: dropped in the reel_catalog/inbox folder">📁 Inbox</span>`;
+  return `<span class="src src-up" title="Source: uploaded on this page">⬆ Upload</span>`;
+}
+function publishLabel(v) {
+  if (v === "Uploaded") return "Published";
+  if (v === "Upcoming") return "Scheduled";
+  return v || "";
+}
+
+// Stat-card filters, combinable with the category chip.
+const view = { review: false, src: null, occ: null, fmt: null };
+function filtersOn() { return view.review || view.src || view.occ || view.fmt; }
+function matches(r) {
+  if (view.occ && !(r.occasions || []).includes(view.occ)) return false;
+  if (view.fmt && !(r.formats || []).includes(view.fmt)) return false;
+  if (view.review && r.status !== "Needs Review") return false;
+  if (view.src === "dm" && sourceOf(r) !== "Instagram DM") return false;
+  if (view.src === "up" && sourceOf(r) === "Instagram DM") return false;
+  return true;
+}
+function clearFilters() { view.review = false; view.src = null; view.occ = null; view.fmt = null; filter = "All"; render(); }
+
+// Occasion (Diwali, Wedding ...) and format (Haul, Unboxing ...) are tags, not categories: filter on them here.
+function tagRowsHTML(all) {
+  const row = (label, key, field) => {
+    const counts = new Map();
+    for (const r of all) for (const t of (r[field] || [])) counts.set(t, (counts.get(t) || 0) + 1);
+    if (!counts.size) return "";
+    const items = [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+    return `<div class="tagrow"><span class="lbl">${label}</span>` + items.map(([t, n]) =>
+      `<span class="tchip ${view[key] === t ? "on" : ""}" role="button" tabindex="0" data-k="${key}" data-t="${esc(t)}">${esc(t)} · ${n}</span>`).join("") + `</div>`;
+  };
+  return row("Occasion", "occ", "occasions") + row("Format", "fmt", "formats");
+}
+
+function statbarHTML(all, cats) {
+  const review = all.filter(r => r.status === "Needs Review").length;
+  const dm = all.filter(r => sourceOf(r) === "Instagram DM").length;
+  const up = all.length - dm;
+  const stamp = data.workbook_written_at || "";
+  const [day, time] = stamp.split(" ");
+  const when = day && time ? `${day.slice(5)} · ${time.slice(0, 5)}` : "—";
+  return `
+    <button class="stat" type="button" data-stat="all" aria-pressed="${!filtersOn()}" title="Show every reel again">
+      <b>${data.total}</b><span>reels on the board</span></button>
+    <button class="stat" type="button" data-stat="cats" aria-haspopup="true" title="List the categories and jump to one">
+      <b>${cats.length}</b><span>categories</span></button>
+    <button class="stat warn" type="button" data-stat="review" aria-pressed="${view.review}" title="Reels whose category needs your check: a new category waiting for approval, or a close call between two categories. Their descriptions are finished.">
+      <b>${review}</b><span>category to check</span></button>
+    <button class="stat dm" type="button" data-stat="dm" aria-pressed="${view.src === "dm"}" title="Show only reels that arrived by Instagram DM">
+      <b>${dm}</b><span>from Instagram DM</span></button>
+    <button class="stat up" type="button" data-stat="up" aria-pressed="${view.src === "up"}" title="Show only reels uploaded here or dropped in the inbox">
+      <b>${up}</b><span>upload / inbox</span></button>
+    <div class="stat info" title="Workbook written ${esc(stamp || "—")}">
+      <b>${esc(when)}</b><span>workbook updated</span></div>`;
 }
 
 function render() {
   const board = document.getElementById("board");
   const cats = data.categories;
-  const n = cats.reduce((a, c) => a + c.count, 0);
-  const review = cats.flatMap(c => c.subcategories.flatMap(s => s.reels)).filter(r => r.status === "Needs Review").length;
-  document.getElementById("stats").textContent =
-    `${data.total} reels · ${cats.length} categories · ${review} need review · workbook updated ${data.workbook_written_at || "—"}`;
+  const all = cats.flatMap(c => c.subcategories.flatMap(s => s.reels));
+
+  document.getElementById("statbar").innerHTML = statbarHTML(all, cats);
+
   const chips = ["All", ...cats.map(c => c.category)];
   document.getElementById("chips").innerHTML = chips.map(c =>
     `<span class="chip ${c === filter ? "on" : ""}" data-c="${esc(c)}">${esc(c)}${c === "All" ? "" : " · " + cats.find(x => x.category === c).count}</span>`).join("");
+
+  document.getElementById("tagrows").innerHTML = tagRowsHTML(all);
+
   const pend = data.pending.filter(p => p.status !== "Failed");
   const failed = data.pending.filter(p => p.status === "Failed");
   document.getElementById("strip").innerHTML =
-    (pend.length ? `Working on: ${pend.map(p => esc(p.id) + " (" + esc(p.status) + ")").join(", ")}. ` : "") +
+    (pend.length ? `⏳ Working on: ${pend.map(p => esc(p.id) + " (" + esc(p.status) + ")").join(", ")}. ` : "") +
     (failed.length ? `<span style="color:var(--warn)">Failed: ${failed.map(p => esc(p.id)).join(", ")} (see the Update Log sheet)</span>` : "");
-  if (!n) { board.innerHTML = `<div class="empty">No categorized reels yet. Send a reel by Instagram DM, upload one, or press “Process new reels”.</div>`; return; }
-  board.innerHTML = cats.filter(c => filter === "All" || c.category === filter).map(c => `
-    <section class="cat"><h2>${esc(c.category)} <small>${c.count} reel${c.count === 1 ? "" : "s"}</small></h2>
-      <div class="subs">${c.subcategories.map(s => `
+
+  if (searchState) {
+    document.getElementById("filterbar").hidden = true;
+    renderSearch();
+    return;
+  }
+
+  // Apply the stat filters, then drop empty subcategories and categories so every box is full.
+  const sections = cats
+    .filter(c => filter === "All" || c.category === filter)
+    .map(c => {
+      const subs = c.subcategories
+        .map(s => ({ ...s, reels: s.reels.filter(matches) }))
+        .filter(s => s.reels.length);
+      return { cat: c, subs, count: subs.reduce((a, s) => a + s.reels.length, 0) };
+    })
+    .filter(x => x.count);
+
+  const shown = sections.reduce((a, s) => a + s.count, 0);
+  const bits = [];
+  if (filter !== "All") bits.push(filter);
+  if (view.review) bits.push("category to check");
+  if (view.src) bits.push(view.src === "dm" ? "from Instagram DM" : "upload / inbox");
+  if (view.occ) bits.push("occasion: " + view.occ);
+  if (view.fmt) bits.push("format: " + view.fmt);
+  const bar = document.getElementById("filterbar");
+  bar.hidden = !bits.length;
+  if (bits.length) bar.innerHTML = `Showing <b>${shown}</b> of <b>${all.length}</b> reels · ${bits.map(esc).join(" · ")} ` +
+    `<button class="ghost" type="button" id="clearFilters">Clear</button>`;
+
+  if (!all.length) {
+    board.innerHTML = `<div class="empty">No categorized reels yet. Send a reel by Instagram DM, upload one, or press “Process new reels”.</div>`;
+    return;
+  }
+  if (!sections.length) {
+    board.innerHTML = `<div class="empty">No reels match this view. <a href="#" id="clearFilters2">Clear the filters</a>.</div>`;
+    return;
+  }
+
+  board.innerHTML = sections.map(({ cat, subs, count }) => `
+    <section class="cat" data-cat="${esc(cat.category)}"><h2>${esc(cat.category)} <small>${count} reel${count === 1 ? "" : "s"}</small></h2>
+      <div class="subs">${subs.map(s => `
         <div class="sub">
           <h3>${esc(s.name)} <span class="badge ${s.status === "Proposed" ? "prop" : ""}">${s.status === "Proposed" ? "Proposed category" : s.reels.length + " reel" + (s.reels.length === 1 ? "" : "s")}</span></h3>
           ${s.description ? `<div class="desc">${esc(s.description)}</div>` : ""}
-          <div class="pal">${s.palette.map(h => `<span style="background:${esc(h)}" title="${esc(h)}"></span>`).join("")}</div>
           ${s.theme_line ? `<div class="theme">${esc(s.theme_line)}</div>` : ""}
           <div class="params">${s.common.map(p => `<span>${esc(p)}</span>`).join("")}</div>
           <div class="reels">${s.reels.map(r => reelTile(r)).join("")}</div>
@@ -124,37 +613,215 @@ function render() {
       </div></section>`).join("");
 }
 
-function reelTile(r) {
+// Category jump menu for the "N categories" card.
+const catPop = document.getElementById("catPop");
+function openCatPop(anchor) {
+  catPop.innerHTML = `<div class="pop-title">Jump to a category</div>` +
+    `<button class="pop-row" type="button" data-c="All"><span>All categories</span><em>${data.total}</em></button>` +
+    data.categories.map(c =>
+      `<button class="pop-row" type="button" data-c="${esc(c.category)}"><span>${esc(c.category)}</span><em>${c.count}</em></button>`).join("");
+  catPop.hidden = false;
+  const r = anchor.getBoundingClientRect();
+  const top = r.bottom + 8 + catPop.offsetHeight > innerHeight - 10
+    ? Math.max(10, r.top - catPop.offsetHeight - 8) : r.bottom + 8;
+  catPop.style.left = Math.min(Math.max(10, r.left), innerWidth - 284) + "px";
+  catPop.style.top = top + "px";
+}
+function closeCatPop() { catPop.hidden = true; }
+
+// Search results replace the board while a query is active.
+function renderSearch() {
+  const board = document.getElementById("board");
+  const q = searchState.query || "";
+  const rs = searchState.results || [];
+  const hit = document.getElementById("searchHit");
+  hit.hidden = false;
+  const hidden = searchState.hidden_below_min || 0;
+  const minPct = Math.round(100 * (searchState.min_match ?? 0.6));
+  hit.innerHTML = `Showing <b>${rs.length}</b> similar reel${rs.length === 1 ? "" : "s"} for “<b>${esc(q)}</b>” (${minPct}%+ match` +
+    (hidden ? `, ${hidden} weaker match${hidden === 1 ? "" : "es"} hidden` : "") + `) — <a href="#" id="searchReset">clear search</a>`;
+  if (!rs.length) {
+    board.innerHTML = `<div class="empty">Nothing is similar to “${esc(q)}” yet. Try another word ` +
+      `(for example “jewellery”, “orange ethnic outfit”, “cricket”), or <a href="#" id="searchReset2">show the full board</a>.</div>`;
+    return;
+  }
+  const top = rs[0].score || 1;
+  board.innerHTML = `
+    <section class="cat"><h2>Similar to “${esc(q)}” <small>${rs.length} reel${rs.length === 1 ? "" : "s"} · ${minPct}%+ match</small></h2>
+      <div class="subs"><div class="sub"><div class="reels">${rs.map(r => reelTile(r, true, top)).join("")}</div></div></div>
+    </section>`;
+  if (searchState._scroll) {
+    searchState._scroll = false;
+    requestAnimationFrame(() => board.querySelector(".cat")?.scrollIntoView({block: "start", behavior: "smooth"}));
+  }
+}
+
+function indexBoard() {
+  reelIndex.clear();
+  if (!data) return;
+  for (const c of data.categories) for (const s of c.subcategories) for (const r of s.reels)
+    reelIndex.set(r.id, { category: c.category, sub: s.name, reel: r });
+}
+function indexSearch() {
+  reelIndex.clear();
+  if (!searchState) return;
+  for (const r of searchState.results) reelIndex.set(r.id, { category: r.category || "", sub: r.subcategory || "", reel: r });
+}
+
+function reelTile(r, withScore = false, top = 1) {
   const href = r.link || "#";
   const isNew = fresh.has(r.id) || minutesAgo(r.added) < 15;
+  const pub = publishLabel(r.upload_status);
+  const pct = withScore && r.score != null ? Math.round(100 * (r.match ?? r.score / (top || 1))) : null;
+  const second = pct != null
+    ? `<span class="pub" style="color:#a7f3d0" >${pct}% match</span>`
+    : (pub ? `<span class="pub">${esc(pub)}</span>` : "");
   return `<a class="reel ${fresh.has(r.id) ? "fresh" : ""}" href="${esc(href)}" target="_blank" rel="noopener" data-id="${esc(r.id)}">
     ${r.thumb ? `<img src="${esc(r.thumb)}" loading="lazy" alt="">` : ""}
-    ${r.confidence != null ? `<span class="conf">${Math.round(r.confidence * 100)}%</span>` : ""}
-    ${r.status === "Needs Review" ? `<span class="flag">review</span>` : ""}
-    ${isNew ? `<span class="new">new</span>` : ""}
-    <span class="cap">${esc(r.id)}<br>${esc(r.upload_status || "")}</span></a>`;
+    <div class="acts">${actionIcons(r)}</div>
+    <div class="tags">
+      ${sourceBadge(r)}
+      ${r.approved ? `<span class="edited ok" title="${esc("You approved this category" + (r.manual_note ? ": " + r.manual_note.replace(/^Approved:?\s*/i, "") : ""))}">approved</span>`
+        : r.manual ? `<span class="edited" title="${esc("Changed by you" + (r.engine_pick ? " (auto pick was " + r.engine_pick + ")" : "") + (r.manual_note ? ": " + r.manual_note : ""))}">edited</span>` : ""}
+      ${r.status === "Needs Review" ? `<span class="flag" title="${esc("Needs your check: " + (plainFlags(r.flags) || "the category may be wrong") + ". Use ✓ to approve or ✎ to change it")}">${reviewLabel(r.flags)}</span>` : ""}
+      ${(r.occasions || []).length ? `<span class="new occ" title="Occasion tag: the event or season this reel is made for">${esc(r.occasions[0])}</span>` : ""}
+      ${isNew ? `<span class="new" title="Added in the last 15 minutes">new</span>` : ""}
+    </div>
+    <span class="cap"><span class="rid" title="${esc("Reel ID: " + r.id)}">${esc(r.id)}</span><span class="capline">${second}${r.confidence != null ? `<span class="conf" title="How sure the app is that this category is right">${Math.round(r.confidence * 100)}%</span>` : ""}</span></span></a>`;
+}
+
+const igSvg = () => `<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" fill="none" stroke="#fff" stroke-width="2.2"><rect x="3" y="3" width="18" height="18" rx="5.5"/><circle cx="12" cy="12" r="4.2"/><circle cx="17.3" cy="6.7" r="1" fill="#fff" stroke="none"/></svg>`;
+const MANGO_SVG = `<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12.6 5.2c1.2-2 3.3-2.9 5.4-2.6-.5 2.1-2.4 3.5-4.6 3.6" fill="#3fae5a"/><path d="M12.4 6.2C7.6 5.8 4 9.4 4.2 14c.2 4.2 3.7 7.1 7.9 6.9 4.6-.2 7.9-3.9 7.6-8.3-.2-3.6-3.2-6.1-7.3-6.4z" fill="#ffd84d"/><path d="M12.4 6.2c4.1.3 7.1 2.8 7.3 6.4.1 2-.6 3.9-1.8 5.3 2.6-4.9-1.3-10.3-5.5-11.7z" fill="#ff9f1c"/><path d="M12.6 6.3c.1-1 .4-1.9.9-2.6" stroke="#6b3b0e" stroke-width="1.2" fill="none" stroke-linecap="round"/></svg>`;
+
+// Two actions on every card: the reel on Instagram, and its detail page in the analyzer.
+function approveTip(r) {
+  const hit = findReel(r.id);
+  const where = hit && hit.category ? `${hit.category} › ${hit.sub}` : "its current category";
+  return `Approve: keep this reel in ${where}. Wrong bucket? Use ✎ to move it instead`;
+}
+function actionIcons(r) {
+  const ig = /instagram\.com\//.test(r.link || "") ? r.link : "";
+  const igBtn = ig
+    ? `<span class="act act-ig" role="link" tabindex="0" data-url="${esc(ig)}" title="Open this reel on Instagram">${igSvg()}</span>`
+    : `<span class="act act-ig off" title="Not on Instagram yet: this video was uploaded here, not posted">${igSvg()}</span>`;
+  const detail = r.studio_key ? `/?open=${encodeURIComponent(r.studio_key)}` : "";
+  const lmBtn = detail
+    ? `<span class="act act-lm" role="link" tabindex="0" data-url="${esc(detail)}" title="Open the full analysis: every shot, the description and the recreate prompt">${MANGO_SVG}</span>`
+    : `<span class="act act-lm off" title="The full analysis is not available for this reel">${MANGO_SVG}</span>`;
+  const editBtn = `<span class="act act-edit" role="button" tabindex="0" data-edit="${esc(r.id)}" title="Change bucket: move this reel to another category and say why">✎</span>`;
+  const okBtn = r.status === "Needs Review"
+    ? `<span class="act act-ok" role="button" tabindex="0" data-approve="${esc(r.id)}" title="${esc(approveTip(r))}">✓</span>` : "";
+  return igBtn + lmBtn + okBtn + editBtn;
 }
 
 function findReel(id) {
-  for (const c of data.categories) for (const s of c.subcategories) for (const r of s.reels) if (r.id === id) return [c, s, r];
-  return null;
+  return reelIndex.get(id) || null;
 }
 
 async function load() {
   try {
     const resp = await fetch("/api/catalog/moodboard", {cache: "no-store"});
     data = await resp.json();
-  } catch (e) { document.getElementById("stats").textContent = "The app on port 8000 is not answering."; return; }
+  } catch (e) { document.getElementById("strip").textContent = "The app on port 8000 is not answering."; return; }
   const ids = new Set(data.categories.flatMap(c => c.subcategories.flatMap(s => s.reels.map(r => r.id + "|" + r.added))));
-  if (known) for (const k of ids) if (!known.has(k)) fresh.add(k.split("|")[0]);
+  const freshNow = [];
+  if (known) for (const k of ids) if (!known.has(k)) { const rid = k.split("|")[0]; fresh.add(rid); freshNow.push(rid); }
   known = ids;
+  if (!searchState) indexBoard();
   render();
+  if (freshNow.length) showNewToast(freshNow);
 }
 
-document.addEventListener("click", e => {
-  const chip = e.target.closest(".chip");
-  if (chip) { filter = chip.dataset.c; render(); }
+// The browser throttles timers in a background tab, so poll again the moment the tab is looked at.
+document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
+window.addEventListener("focus", () => load());
+
+function showNewToast(ids) {
+  const el = document.getElementById("newToast");
+  if (!el) return;
+  el.innerHTML = `🆕 <b>${ids.length}</b> new reel${ids.length === 1 ? "" : "s"} on the board <span class="go">view</span>`;
+  el.style.display = "flex";
+  clearTimeout(el._hide);
+  el._hide = setTimeout(() => { el.style.display = "none"; }, 12000);
+  el.onclick = () => {
+    el.style.display = "none";
+    const target = document.querySelector(`.reel[data-id="${CSS.escape(ids[0])}"]`);
+    if (target) target.scrollIntoView({block: "center", behavior: "smooth"});
+  };
+}
+
+document.addEventListener("keydown", e => {
+  const okk = e.target.closest && e.target.closest(".act[data-approve]");
+  if (okk && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); quickApprove(okk); return; }
+  const ed = e.target.closest && e.target.closest(".act[data-edit]");
+  if (ed && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); openBucket(ed.dataset.edit); return; }
+  const act = e.target.closest && e.target.closest(".act[data-url]");
+  if (act && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); goAction(act); }
 });
+function goAction(el) {
+  const url = el.dataset.url;
+  if (!url) return;
+  window.open(url, "_blank", "noopener");
+}
+document.addEventListener("click", e => {
+  const ok = e.target.closest(".act[data-approve]");
+  if (ok) { e.preventDefault(); e.stopPropagation(); quickApprove(ok); return; }
+  const edit = e.target.closest(".act[data-edit]");
+  if (edit) { e.preventDefault(); e.stopPropagation(); openBucket(edit.dataset.edit); return; }
+  const act = e.target.closest(".act");
+  if (act) { e.preventDefault(); e.stopPropagation(); goAction(act); return; }
+  const reset = e.target.closest("#searchReset, #searchReset2");
+  if (reset) { e.preventDefault(); clearSearch(); return; }
+
+  const stat = e.target.closest(".stat[data-stat]");
+  if (stat) {
+    const kind = stat.dataset.stat;
+    if (searchState) clearSearch();
+    if (kind === "all") { view.review = false; view.src = null; view.occ = null; view.fmt = null; filter = "All"; closeCatPop(); }
+    else if (kind === "cats") { openCatPop(stat); return; }
+    else if (kind === "review") { filter = "All"; view.src = null; view.review = !view.review; }
+    else if (kind === "dm") { filter = "All"; view.review = false; view.src = view.src === "dm" ? null : "dm"; }
+    else if (kind === "up") { filter = "All"; view.review = false; view.src = view.src === "up" ? null : "up"; }
+    render();
+    return;
+  }
+
+  const popRow = e.target.closest(".pop-row");
+  if (popRow) {
+    filter = popRow.dataset.c;
+    view.review = false; view.src = null;
+    closeCatPop();
+    render();
+    const target = filter === "All" ? document.querySelector("main")
+      : document.querySelector(`section.cat[data-cat="${CSS.escape(filter)}"]`);
+    if (target) target.scrollIntoView({behavior: "smooth", block: "start"});
+    return;
+  }
+
+  if (e.target.closest("#clearFilters, #clearFilters2")) { e.preventDefault(); clearFilters(); return; }
+  if (!e.target.closest("#catPop")) closeCatPop();
+
+  const tchip = e.target.closest(".tchip");
+  if (tchip) {
+    const k = tchip.dataset.k, t = tchip.dataset.t;
+    view[k] = view[k] === t ? null : t;
+    if (searchState) clearSearch();
+    render();
+    return;
+  }
+
+  const chip = e.target.closest(".chip");
+  if (chip) {
+    filter = chip.dataset.c;
+    view.review = false; view.src = null;
+    if (searchState) clearSearch();
+    render();
+  }
+});
+
+document.addEventListener("keydown", e => { if (e.key === "Escape") closeCatPop(); });
+window.addEventListener("resize", closeCatPop);
+window.addEventListener("scroll", closeCatPop, {passive: true});
 
 const tip = document.getElementById("tip");
 let cycle = null;
@@ -163,10 +830,16 @@ document.addEventListener("mouseover", e => {
   if (!a || !data) return;
   const found = findReel(a.dataset.id);
   if (!found) return;
-  const [c, s, r] = found;
-  tip.innerHTML = `<b>${esc(c.category)} › ${esc(s.name)}</b><br>${esc(r.subject)}<br><br>${esc(r.reason)}` +
+  const { category, sub, reel: r } = found;
+  tip.innerHTML = `<b>${esc(category)} › ${esc(sub)}</b><br>${esc(r.subject)}` +
+    (r.match != null ? `<br><span style="color:#ffd84d">${Math.round(r.match * 100)}% match</span>` : "") +
+    `<br><br><span style="color:#9fd0bc">Source: ${esc(sourceOf(r))}</span>` +
+    (r.upload_status ? ` · ${esc(publishLabel(r.upload_status))}` : "") +
+    (r.reason ? `<br><br>${esc(r.reason)}` : "") +
+    ((r.occasions || []).length ? `<br><br>Occasion: ${esc(r.occasions.join(", "))}` : "") +
+    ((r.formats || []).length ? `${(r.occasions || []).length ? "<br>" : "<br><br>"}Format: ${esc(r.formats.join(", "))}` : "") +
     (r.tags.length ? `<br><br>Tags: ${esc(r.tags.join(", "))}` : "") +
-    (r.flags.length ? `<br><span style="color:#f4b183">${esc(r.flags.join("; "))}</span>` : "");
+    (r.flags.length ? `<br><span style="color:#f4b183">${esc(plainFlags(r.flags))}</span>` : "");
   tip.style.display = "block";
   const img = a.querySelector("img");
   if (img && r.frames.length > 1) {
@@ -179,12 +852,55 @@ document.addEventListener("mouseout", e => {
   if (!a || a.contains(e.relatedTarget)) return;
   tip.style.display = "none"; clearInterval(cycle);
   const found = findReel(a.dataset.id), img = a.querySelector("img");
-  if (found && img && found[2].thumb) img.src = found[2].thumb;
+  if (found && img && found.reel.thumb) img.src = found.reel.thumb;
 });
 document.addEventListener("mousemove", e => {
   if (tip.style.display !== "block") return;
-  const x = Math.min(e.clientX + 16, innerWidth - 360), y = Math.min(e.clientY + 16, innerHeight - tip.offsetHeight - 10);
-  tip.style.left = x + "px"; tip.style.top = y + "px";
+  const x = Math.min(e.clientX + 16, innerWidth - 380), y = Math.min(e.clientY + 16, innerHeight - tip.offsetHeight - 10);
+  tip.style.left = Math.max(8, x) + "px"; tip.style.top = Math.max(8, y) + "px";
+});
+
+// ---------- similarity search ----------
+const searchInput = document.getElementById("searchInput");
+async function runSearch() {
+  const q = searchInput.value.trim();
+  if (!q) { clearSearch(); return; }
+  const btn = document.getElementById("searchBtn");
+  btn.disabled = true;
+  try {
+    const resp = await fetch(`/api/catalog/search?q=${encodeURIComponent(q)}&limit=50`, {cache: "no-store"});
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    searchState = await resp.json();
+    searchState._scroll = true;
+    document.getElementById("searchClear").hidden = false;
+    document.body.classList.add("searching");
+    indexSearch();
+    render();
+  } catch (err) {
+    const hit = document.getElementById("searchHit");
+    hit.hidden = false;
+    hit.textContent = `Search failed: ${err.message}`;
+  } finally {
+    btn.disabled = false;
+  }
+}
+function clearSearch(keepInput = false) {
+  searchState = null;
+  document.body.classList.remove("searching");
+  document.getElementById("searchClear").hidden = true;
+  document.getElementById("searchHit").hidden = true;
+  if (!keepInput) searchInput.value = "";
+  if (data) { indexBoard(); render(); }
+}
+document.getElementById("searchBtn").onclick = runSearch;
+document.getElementById("searchClear").onclick = () => clearSearch();
+searchInput.addEventListener("keydown", e => {
+  if (e.key === "Enter") { e.preventDefault(); runSearch(); }
+  if (e.key === "Escape") { clearSearch(); }
+});
+searchInput.addEventListener("input", () => {
+  document.getElementById("searchClear").hidden = !searchInput.value;
+  if (!searchInput.value.trim() && searchState) clearSearch(true);
 });
 
 document.getElementById("bulkBtn").onclick = async ev => {
@@ -193,6 +909,89 @@ document.getElementById("bulkBtn").onclick = async ev => {
   document.getElementById("strip").textContent = r ? (r.count ? `Queued ${r.count} reel(s): ${r.queued.join(", ")}` : "Every analyzed reel is already in the workbook.") : "Request failed";
   ev.target.disabled = false; setTimeout(load, 1500);
 };
+
+// ---------- change a reel's bucket from the board ----------
+const bucketDlg = document.getElementById("bucketDlg");
+let bucketReel = null;
+function openBucket(id) {
+  const hit = findReel(id);
+  if (!hit) return;
+  const r = hit.reel, cat = hit.category, sub = hit.sub;
+  bucketReel = r;
+  document.getElementById("bucketWho").innerHTML = `<b>${esc(id)}</b> is in <b>${esc(cat)} › ${esc(sub)}</b>` +
+    (r.manual && r.engine_pick ? `<br>Changed by you · the auto pick was ${esc(r.engine_pick.replace(" > ", " › "))}` : "");
+  const groups = {};
+  for (const b of (data.buckets || [])) (groups[b.category] = groups[b.category] || []).push(b);
+  document.getElementById("bucketSel").innerHTML = Object.keys(groups).sort().map(g =>
+    `<optgroup label="${esc(g)}">` + groups[g].map(b => {
+      const v = esc(b.category + "\u0001" + b.subcategory);
+      const sel = b.category === cat && b.subcategory === sub ? " selected" : "";
+      return `<option value="${v}"${sel}>${esc(b.subcategory)}${b.status === "Proposed" ? " (new, awaiting approval)" : ""}</option>`;
+    }).join("") + `</optgroup>`).join("");
+  document.getElementById("bucketWhy").value = r.manual ? (r.manual_note || "") : "";
+  document.getElementById("bucketErr").textContent = "";
+  document.getElementById("bucketReset").hidden = !r.manual;
+  document.getElementById("bucketApprove").hidden = !!r.approved;
+  bucketDlg.showModal();
+  document.getElementById("bucketSel").focus();
+}
+async function saveBucket(body) {
+  const btn = document.getElementById("bucketSave"), err = document.getElementById("bucketErr");
+  btn.disabled = true; btn.textContent = "Saving…"; err.textContent = "";
+  try {
+    const resp = await fetch(`/api/catalog/reels/${encodeURIComponent(bucketReel.id)}/bucket`, {
+      method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+    const out = await resp.json().catch(() => ({}));
+    if (!resp.ok) { err.textContent = out.detail || `Could not save (HTTP ${resp.status})`; return; }
+    bucketDlg.close();
+    await load();
+    document.getElementById("strip").textContent = body.category
+      ? `Moved ${bucketReel.id} to ${out.category} › ${out.subcategory}. The Excel workbook is updated within about 2 minutes.`
+      : `${bucketReel.id} is back on its automatic pick (${out.category} › ${out.subcategory}).`;
+  } catch (e) { err.textContent = "The app is not answering. Try again."; }
+  finally { btn.disabled = false; btn.textContent = "Save"; }
+}
+document.getElementById("bucketCancel").onclick = () => bucketDlg.close();
+async function postApprove(id, notes) {
+  const resp = await fetch(`/api/catalog/reels/${encodeURIComponent(id)}/approve`, {
+    method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({notes})});
+  const out = await resp.json().catch(() => ({}));
+  if (!resp.ok) throw new Error(out.detail || `HTTP ${resp.status}`);
+  return out;
+}
+async function quickApprove(el) {
+  if (el.dataset.busy) return;          // ignore a double click
+  el.dataset.busy = "1"; el.style.opacity = ".5";
+  const id = el.dataset.approve;
+  try {
+    const out = await postApprove(id, "");
+    await load();
+    document.getElementById("strip").textContent = `Approved ${id} in ${out.category} › ${out.subcategory}. The Excel workbook is updated within about 2 minutes.`;
+  } catch (e) {
+    delete el.dataset.busy; el.style.opacity = "";
+    document.getElementById("strip").textContent = `Could not approve ${id}: ${e.message}`;
+  }
+}
+document.getElementById("bucketApprove").onclick = async ev => {
+  const btn = ev.currentTarget, err = document.getElementById("bucketErr");
+  btn.disabled = true; err.textContent = "";
+  try {
+    const out = await postApprove(bucketReel.id, document.getElementById("bucketWhy").value.trim());
+    bucketDlg.close();
+    await load();
+    document.getElementById("strip").textContent = `Approved ${bucketReel.id} in ${out.category} › ${out.subcategory}. The Excel workbook is updated within about 2 minutes.`;
+  } catch (e) { err.textContent = `Could not approve: ${e.message}`; }
+  finally { btn.disabled = false; }
+};
+document.getElementById("bucketReset").onclick = () => saveBucket({category: "", subcategory: "", notes: ""});
+document.getElementById("bucketForm").onsubmit = ev => {
+  ev.preventDefault();
+  const [category, subcategory] = document.getElementById("bucketSel").value.split("\u0001");
+  const notes = document.getElementById("bucketWhy").value.trim();
+  if (!notes) { document.getElementById("bucketErr").textContent = "Add a short reason, so the change is clear in the Excel."; return; }
+  saveBucket({category, subcategory, notes});
+};
+
 const dlg = document.getElementById("dlg");
 document.getElementById("uploadBtn").onclick = () => dlg.showModal();
 document.getElementById("cancelUp").onclick = () => dlg.close();
@@ -207,8 +1006,62 @@ document.getElementById("upForm").onsubmit = async ev => {
     : `Upload failed: ${body.detail || resp.status}`;
 };
 
+// Download the workbook in-page so we can show progress and confirm the result
+// (a plain link gives no feedback when the browser saves the file silently).
+async function downloadWorkbook(btn) {
+  const strip = document.getElementById("strip");
+  const label = btn.dataset.label || (btn.dataset.label = btn.innerHTML);
+  try {
+    btn.disabled = true; btn.textContent = "Preparing…";
+    strip.innerHTML = "Preparing the workbook…";
+    const resp = await fetch("/api/catalog/workbook", {cache: "no-store"});
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const blob = await resp.blob();
+    const name = "Reel_Categorization.xlsx";
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url; a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    strip.innerHTML = `✓ Workbook downloaded — <b>${esc(name)}</b> (${Math.round(blob.size / 1024)} KB). ` +
+      `Check your browser's downloads (usually the Downloads folder).`;
+    btn.textContent = "✓ Downloaded";
+    setTimeout(() => { btn.innerHTML = label; btn.disabled = false; }, 2200);
+    return;
+  } catch (e) {
+    strip.innerHTML = `Couldn't prepare the workbook (${esc(e.message)}). ` +
+      `<a href="/api/catalog/workbook">Click here to open it directly</a>.`;
+  }
+  btn.innerHTML = label; btn.disabled = false;
+}
+document.getElementById("downloadBtn").onclick = ev => downloadWorkbook(ev.currentTarget);
+document.querySelectorAll("[data-download-workbook]").forEach(b => b.addEventListener("click", () => downloadWorkbook(b)));
+
+// Excel guide: show the workbook's real path on this machine.
+const excelDlg = document.getElementById("excelDlg");
+document.getElementById("excelBtn").onclick = async () => {
+  try {
+    const st = await fetch("/api/catalog/status", {cache: "no-store"}).then(r => r.json());
+    if (st && st.workbook) document.getElementById("wbPath").textContent = st.workbook;
+  } catch (e) { /* keep the default path text */ }
+  excelDlg.showModal();
+};
+document.getElementById("closeExcel").onclick = () => excelDlg.close();
+
 load();
 setInterval(load, 15000);
+</script>
+<script src="/static/tips.js?v=1"></script>
+<script src="/static/resent.js?v=1"></script>
+<script>
+// "Sent again by DM" popup: Show clears any search or filter and scrolls to the reel's card.
+document.addEventListener("resent:show", e => {
+  const find = () => document.querySelector(`.reel[data-id="${CSS.escape(e.detail.id)}"]`);
+  let card = find();
+  if (!card) { if (typeof clearSearch === "function" && searchState) clearSearch(); clearFilters(); card = find(); }
+  if (card) { e.preventDefault(); window.resentHighlight(card); }
+  // not on the board yet (still being categorized): resent.js opens its analysis page instead
+});
 </script>
 </body>
 </html>

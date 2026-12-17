@@ -69,11 +69,15 @@ async def list_reels():
             "message": r.get("message") or "",
             "created_at": r.get("created_at"),
             "updated_at": r.get("updated_at"),
+            "resent_at": r.get("resent_at"),
             "duration": r.get("duration"),
             "shots": r.get("frames") or 0,
             "job_id": r.get("job_id") or None,
             "queue_pos": r.get("queue_pos"),
             "held": bool(r.get("held")),
+            "described": r.get("described"),
+            "prompt_ok": r.get("prompt_ok"),
+            "pending": bool(r.get("pending")) and r.get("status") == "done",
             # pipeline thumbs for old reels point at its own /media; only keyframes are served here
             "thumb": thumb if thumb and thumb.startswith("/static/") else None,
         })

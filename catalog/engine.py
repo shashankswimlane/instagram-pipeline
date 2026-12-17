@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from groq import Groq
+from shot_analysis.groq_keys import make_client
 
 from . import taxonomy as tx
 
@@ -42,7 +43,8 @@ is not shown; leave such fields empty. Do not add features (pool, garden, interi
 Return ONLY a JSON object with exactly these keys:
 {
  "main_subject": "one short sentence: what the reel is primarily about",
- "content_type": "one of: Fashion, Beauty, Property, Interior, Architecture, Product, Food, Travel, Lifestyle, Event, Sports, Entertainment, Education, Other",
+ "product_advertised": "the product or service being sold or promoted, e.g. saree collection, 3 BHK flats, perfume, smartphone, hotel stay; empty if the reel sells nothing. A building, place or person that is only shown, toured or admired is NOT a product; property counts only with sale or rent signals",
+ "content_type": "one of: Fashion, Beauty, Property, Interior, Architecture, Automotive, Technology, Food, Travel, Health, Kids, Toys, Product, Event, Sports, Entertainment, Education, Other",
  "key_elements": ["concrete things that define the subject, e.g. saree, perfume bottle, villa, swimming pool"],
  "theme": ["e.g. traditional, modern, luxury, festive, minimal, vintage"],
  "visual_aesthetic": ["e.g. cinematic, premium, elegant, rustic, contemporary, broadcast"],
@@ -51,6 +53,8 @@ Return ONLY a JSON object with exactly these keys:
  "colour_palette": {"dominant": ["2-4 colour names"], "overall": "short phrase, e.g. warm earthy tones"},
  "context": "e.g. wedding, festival, product showcase, property listing, city / travel vlog, sports highlight, film trailer. Say property listing ONLY if sale or rent signals are shown or said (price, BHK, project name, builder, site visit, contact); a creator touring or admiring a building is a travel or architecture context",
  "property": {"type": "flat / apartment / villa / penthouse / tower / office ... or empty if not property", "features": ["interiors, garden, balcony, swimming pool, architecture ..."]},
+ "occasion": ["the occasion the reel is themed around, only if shown or said: Diwali, Wedding, Holi, Eid, Christmas, Navratri, Raksha Bandhan, Valentine's Day, New Year, Birthday, Sale ...; empty list if none"],
+ "format": ["1-2 reel formats: Product Showcase, Haul, Unboxing, Tutorial, Review, Testimonial, Walkthrough, Lookbook, Brand Film, Behind The Scenes, Comparison, Launch, Vlog"],
  "text_and_audio_cues": ["brand names, captions, project names or spoken words that matter for the category"],
  "uncertain": "what cannot be determined from the reel, or empty"
 }"""
@@ -62,6 +66,10 @@ Rules (follow strictly):
 Taxonomy (category > subcategory | status | DEFINING parameters | supporting parameters):
 {taxonomy}
 
+The category is the PRODUCT OR SERVICE being advertised (product_advertised), never the occasion or the format:
+a Diwali ad for clothes is Fashion, a Diwali ad for flats is Real Estate, a phone unboxing is Technology & Gadgets.
+Occasions (Diwali, wedding, festivals) and formats (haul, unboxing, tutorial) are tags, not categories. A reel that sells
+no product or service (a wedding film, event coverage, a personal vlog) is Other > No Product.
 Decide from the main subject and the defining parameters. Visual aesthetic, mood, colours and setting are only
 descriptive. Pick exactly one primary category and one subcategory from the taxonomy. If NO approved or proposed
 subcategory has a defining match, set fits_existing to false and propose a new category (a broad primary category
@@ -200,7 +208,7 @@ class CategorizationEngine:
     def __init__(self, api_key: str, static_dir: Path) -> None:
         if not api_key:
             raise EngineError("GROQ_API_KEY is not configured")
-        self._client = Groq(api_key=api_key)
+        self._client = make_client(api_key)
         self._static = static_dir
 
     def _call(self, model: str, messages: list[dict[str, Any]], max_tokens: int, **extra: Any) -> str:
@@ -244,6 +252,8 @@ class CategorizationEngine:
             params = self._parse_or_retry(TEXT_MODEL, text_only, text)
             mode = "analysis notes only (vision quota exhausted)" if "quota" in str(exc) else "analysis notes only"
         params["_mode"] = mode
+        params["occasion"] = tx.clean_tags(params.get("occasion"), tx.OCCASIONS)
+        params["format"] = tx.clean_tags(params.get("format"), tx.FORMATS)
         described = sum(1 for sh in evidence["shots"] if sh.get("subject") or sh.get("summary"))
         # no image and no per-shot vision descriptions: only OCR, transcript and colours to go on
         params["_thin"] = (not mode.startswith("vision")) and described == 0
@@ -262,7 +272,9 @@ class CategorizationEngine:
         tax_lines = [
             f"- {c['category']} > {c['subcategory']} | {c['status']} | DEFINING: {', '.join(c['defining'])} | supporting: {', '.join(c['supporting'])}"
             for c in categories if c.get("status") != "Rejected"]
-        rules = "\n".join(f"{name}: {text}" for name, text in tx.RULES[:10])
+        # the confidence and manual-correction rules are applied after the model answers, not by it
+        rules = "\n".join(f"{name}: {text}" for name, text in tx.RULES
+                          if "Confidence" not in name and "Manual" not in name)
         system = CLASSIFY_SYSTEM.format(rules=rules, taxonomy="\n".join(tax_lines))
         public = {k: v for k, v in params.items() if not k.startswith("_") and k != "measured_palette_hex"}
         messages = [{"role": "system", "content": system},
@@ -274,7 +286,8 @@ class CategorizationEngine:
 # ----------------------------------------------------------------------------- rule check
 def haystack(params: dict[str, Any]) -> set[str]:
     prop = params.get("property") or {}
-    parts = [params.get("main_subject", ""), params.get("content_type", ""), params.get("context", ""),
+    parts = [params.get("main_subject", ""), params.get("product_advertised", ""), params.get("content_type", ""),
+             params.get("context", ""),
              " ".join(params.get("key_elements") or []), " ".join(params.get("text_and_audio_cues") or []),
              prop.get("type", "") if isinstance(prop, dict) else "",
              " ".join(prop.get("features") or []) if isinstance(prop, dict) else ""]
@@ -285,6 +298,8 @@ def rule_scores(params: dict[str, Any], categories: list[dict[str, Any]]) -> lis
     hay = haystack(params)
     out = []
     for c in categories:
+        if c.get("status") == "Rejected":
+            continue
         d = [p for p in c["defining"] if tx.phrase_in(p, hay)]
         s = [p for p in c["supporting"] if tx.phrase_in(p, hay)]
         out.append({"category": c["category"], "subcategory": c["subcategory"], "score": 3 * len(d) + len(s),
@@ -315,6 +330,8 @@ def finalize(params: dict[str, Any], llm: dict[str, Any], categories: list[dict[
         cat, sub = known["category"], known["subcategory"]
         if known.get("status") == tx.PROPOSED:
             flags.append(f"Proposed category ({cat} > {sub}) awaits approval")
+        elif known.get("status") == "Rejected":
+            flags.append(f"Engine picked a retired category ({cat} > {sub}); pick a current one")
     else:
         flags.append(f"New category suggested: {cat} > {sub}")
 

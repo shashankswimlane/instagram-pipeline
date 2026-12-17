@@ -57,15 +57,17 @@ def start_shot_analysis(
     filename: str = Form(...),
     frames_per_shot: int = Form(3),
     force: bool = Form(False),
+    mode: str = Form("full"),
 ):
     """Start a shot-level analysis job (or return a cached result). Poll GET /api/analyze-shots/{job_id}."""
     video_path = UPLOADS_DIR / Path(filename).name  # strip any directory components
     if not video_path.is_file():
         raise HTTPException(status_code=404, detail="Video file does not exist.")
-    log.info("Shot analysis requested: file=%s frames_per_shot=%s force=%s", video_path.name, frames_per_shot, force)
+    log.info("Shot analysis requested: file=%s frames_per_shot=%s force=%s mode=%s", video_path.name, frames_per_shot, force, mode)
     try:
         Settings.from_env()  # fail fast with a clear message if the API key is missing
-        job = get_service().submit(video_path, frames_per_shot=frames_per_shot, force=force)
+        mode = mode if mode in ("full", "resume", "restart") else "full"
+        job = get_service().submit(video_path, frames_per_shot=frames_per_shot, force=force, mode=mode)
     except ConfigError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except Busy as exc:

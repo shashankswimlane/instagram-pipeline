@@ -30,6 +30,7 @@ log = logging.getLogger("catalog.service")
 VIDEO_EXT = {".mp4", ".mov", ".webm", ".m4v"}
 UPLOAD_RE = re.compile(r"^video_\d{8}_\d{6}_(.+)\.[A-Za-z0-9]+$")
 WORKBOOK_NAME = "Reel_Categorization.xlsx"
+MIN_MATCH = float(os.getenv("CATALOG_MIN_MATCH", "0.6"))  # search hits below 60% match are not shown
 
 
 def _utc_to_local(stamp: str | None) -> str:
@@ -44,6 +45,15 @@ def _utc_to_local(stamp: str | None) -> str:
 
 def _safe_id(text: str) -> str:
     return re.sub(r"[^A-Za-z0-9_-]+", "_", text).strip("_")[:40] or "reel"
+
+
+def _source_of(rec: dict[str, Any]) -> str:
+    """Where the reel came from: 'Instagram DM', 'Inbox folder' or 'Upload'."""
+    src = (rec.get("source") or "").strip()
+    if src:
+        return src
+    link = rec.get("link") or ""
+    return "Instagram DM" if "instagram.com/reel/" in link else "Upload"
 
 
 def _representative(result: dict[str, Any]) -> tuple[Optional[str], list[str]]:
@@ -81,7 +91,10 @@ class CatalogService:
         self._wb_lock = threading.Lock()
         self._wake_uploads = threading.Event()
         self.current: Optional[str] = None
-        self.workbook_pending = False
+        self.workbook_pending = False   # a write failed because Excel has the file open
+        self.workbook_dirty = False     # records changed since the last write (writes are batched)
+        self._last_write = 0.0
+        self.batch_s = float(os.getenv("CATALOG_WB_BATCH_S", "120"))
         self.store.data.setdefault("pending_uploads", {})
         self.store.data.setdefault("inbox_seen", {})
         self._started = False
@@ -93,6 +106,7 @@ class CatalogService:
         self._started = True
         threading.Thread(target=self._worker, name="catalog-worker", daemon=True).start()
         threading.Thread(target=self._sweeper, name="catalog-sweep", daemon=True).start()
+        threading.Thread(target=self._warm_search, name="catalog-search-warm", daemon=True).start()
         threading.Thread(target=self._uploader, name="catalog-uploads", daemon=True).start()
 
     def engine(self) -> CategorizationEngine:
@@ -209,7 +223,10 @@ class CatalogService:
         try:
             meta = self.meta_for_video(job.video)
             result = job.result
-            rid = self.enqueue(meta, lambda: result, sha=job.sha)
+            # after a Resume/Restart that finished the descriptions, categorize again with the fuller evidence
+            from shot_analysis.pipeline import completeness
+            refreshed = getattr(job, "mode", "full") != "full" and not completeness(result)["pending"]
+            rid = self.enqueue(meta, lambda: result, sha=job.sha, force=refreshed)
             self.store.data["pending_uploads"].pop(job.video, None)
             log.info("Catalog: queued %s after analysis of %s", rid, job.video)
         except Exception:  # noqa: BLE001 - must never break the analysis service
@@ -242,6 +259,16 @@ class CatalogService:
                 log.exception("Catalog worker error on %s", task["rid"])
             finally:
                 self.current = None
+            self.flush_workbook()
+
+    def flush_workbook(self, force: bool = False) -> bool:
+        """Batched Excel update: write once the queue is empty, or at most every batch_s seconds
+        during a long run, instead of rewriting the whole workbook after every single reel."""
+        if not (self.workbook_dirty or force):
+            return True
+        if force or not self._queue or time.time() - self._last_write >= self.batch_s:
+            return self.sync_workbook()
+        return True
 
     def _categorize(self, rid: str, loader: Callable[[], Optional[dict[str, Any]]]) -> None:
         rec = self.store.upsert(rid, processing_status="Processing")
@@ -274,7 +301,7 @@ class CatalogService:
             log.exception("Catalog: categorizing %s failed", rid)
             self.store.upsert(rid, processing_status="Failed", error=str(exc)[:500])
             self.store.log("Failed", rid, str(exc))
-        self.sync_workbook()
+        self.workbook_dirty = True
 
     # ---------------------------------------------------------------- workbook
     def _apply_manual(self) -> None:
@@ -285,6 +312,8 @@ class CatalogService:
                 rec = st.records.get(rid)
                 if rec is None:
                     continue
+                if (rec.get("manual") or {}).get("board_pending"):
+                    continue  # changed on the mood board after the workbook was last written: the board wins
                 manual = rec.setdefault("manual", {})
                 status = e["upload_status"] if e["upload_status"] and e["upload_status"] != rec.get("upload_status") else ""
                 new = {"category": e["category"], "subcategory": e["subcategory"], "notes": e["notes"], "upload_status": status}
@@ -297,7 +326,8 @@ class CatalogService:
                     rec["processing_status"] = "Reviewed"
                 elif rec.get("processing_status") == "Reviewed":
                     rec["processing_status"] = "Needs Review" if (rec.get("classification") or {}).get("flags") else "Categorized"
-            for k, e in edits["categories"].items():
+            skip_cats = st.data.get("skip_category_harvest", False)
+            for k, e in ({} if skip_cats else edits["categories"]).items():
                 cat = st.category(e["category"], e["subcategory"])
                 if cat is None:
                     continue
@@ -318,6 +348,77 @@ class CatalogService:
                         rec["processing_status"] = "Categorized"
             st.save()
 
+    def buckets(self) -> list[dict[str, str]]:
+        """Every category a reel can be moved to (approved and proposed; retired ones are left out)."""
+        return [{"category": c["category"], "subcategory": c["subcategory"], "status": c.get("status", "")}
+                for c in self.store.categories if c.get("status") in ("Approved", "Proposed")]
+
+    def approve(self, rid: str, notes: str = "") -> dict[str, Any]:
+        """The reviewer confirms the reel's current bucket. It is locked in as the manual pick (so a later
+        re-run cannot move it) and leaves the review list; a new category it uses is approved too."""
+        st = self.store
+        with st.lock:
+            rec = st.records.get(rid)
+            if rec is None:
+                raise KeyError(rid)
+            cat, sub = wbk.final_category(rec)
+            meta = st.category(cat, sub)
+            if meta is not None and meta.get("status") == "Proposed":
+                meta["status"] = "Approved"
+                st.data["log"].append({"time": now(), "action": "Category approved", "reel": rid,
+                                       "detail": f"{cat} > {sub} (approved with this reel on the mood board)"})
+                st.data["skip_category_harvest"] = True  # the sheet still says Proposed until it is rewritten
+                for other in st.records.values():  # its other reels no longer wait for the approval
+                    c = other.get("classification") or {}
+                    if (c.get("primary_category"), c.get("subcategory")) == (cat, sub) and c.get("flags"):
+                        c["flags"] = [f for f in c["flags"] if not f.startswith(("Proposed category", "New category"))]
+                        c["needs_review"] = bool(c["flags"])
+                        if other.get("processing_status") == "Needs Review" and not c["flags"]:
+                            other["processing_status"] = "Categorized"
+        note = notes.strip() if notes and notes.strip() else "Approved: the category is right"
+        if not note.lower().startswith("approved"):
+            note = "Approved: " + note
+        tile = self.set_manual(rid, cat, sub, note)
+        with st.lock:
+            st.records[rid]["manual"]["approved"] = True
+            st.save()
+        return tile | {"approved": True}
+
+    def set_manual(self, rid: str, category: str, subcategory: str, notes: str) -> dict[str, Any]:
+        """Move a reel to another bucket from the mood board (or back to the engine's pick when category
+        is empty). Saved at once; the workbook's Manual columns pick it up on the next batched write."""
+        category, subcategory, notes = (category or "").strip(), (subcategory or "").strip(), (notes or "").strip()
+        st = self.store
+        with st.lock:
+            rec = st.records.get(rid)
+            if rec is None:
+                raise KeyError(rid)
+            if category:
+                cat = st.category(category, subcategory)
+                if cat is None or cat.get("status") not in ("Approved", "Proposed"):
+                    raise ValueError(f"{category} > {subcategory} is not an active category")
+                category, subcategory = cat["category"], cat["subcategory"]
+                if not notes:
+                    raise ValueError("Say why the bucket is changed")
+            c = rec.get("classification") or {}
+            before = wbk.final_category(rec)
+            manual = rec.setdefault("manual", {})
+            manual.update({"category": category, "subcategory": subcategory if category else "",
+                           "notes": notes, "board_pending": True, "changed_at": now()})
+            manual.pop("approved", None)
+            if category:
+                rec["processing_status"] = "Reviewed"
+            elif rec.get("processing_status") == "Reviewed":
+                rec["processing_status"] = "Needs Review" if c.get("flags") else "Categorized"
+            after = wbk.final_category(rec)
+            st.data["log"].append({"time": now(), "action": "Bucket changed on mood board" if category else "Bucket reset to engine pick",
+                                   "reel": rid, "detail": f"{before[0]} > {before[1]} -> {after[0]} > {after[1]}"
+                                                         + (f"; why: {notes}" if notes else "")})
+            st.save()
+        self.workbook_dirty = True
+        log.info("Catalog: %s moved %s > %s -> %s > %s on the mood board", rid, *before, *after)
+        return self._tile(rec) | {"category": after[0], "subcategory": after[1]}
+
     def sync_workbook(self) -> bool:
         with self._wb_lock:
             try:
@@ -330,11 +431,16 @@ class CatalogService:
                     self.store.log("Backup of edited workbook", "", backup.name)
                 wbk.write(path, self.store.data, self.static_dir, self.base_url)
                 self.store.data["workbook_mtime"] = path.stat().st_mtime
+                for rec in self.store.records.values():  # the sheet now shows the board's changes
+                    (rec.get("manual") or {}).pop("board_pending", None)
+                self.store.data.pop("skip_category_harvest", None)  # the sheet now shows the current statuses
                 self.store.data["workbook_written_at"] = now()
                 self.store.save()
                 if self.workbook_pending:
                     self.store.log("Workbook updated", "", "written after it was closed in Excel")
                 self.workbook_pending = False
+                self.workbook_dirty = False
+                self._last_write = time.time()
                 return True
             except PermissionError:
                 if not self.workbook_pending:
@@ -427,7 +533,7 @@ class CatalogService:
                 if time.time() - last_full >= interval:
                     last_full = time.time()
                     self.bulk(force=False)
-                if self.workbook_pending and not self._queue and self.current is None:
+                if (self.workbook_pending or self.workbook_dirty) and not self._queue and self.current is None:
                     self.sync_workbook()
             except Exception:  # noqa: BLE001
                 log.exception("Catalog sweep failed")
@@ -442,7 +548,7 @@ class CatalogService:
         return {"records": len(recs), "by_status": counts, "queue": [t["rid"] for t in self._queue],
                 "current": self.current, "pending_uploads": list(self.store.data["pending_uploads"].keys()),
                 "workbook": str(self.workbook_path), "workbook_written_at": self.store.data.get("workbook_written_at"),
-                "workbook_pending": self.workbook_pending, "log": self.store.data["log"][-15:][::-1]}
+                "workbook_pending": self.workbook_pending, "workbook_dirty": self.workbook_dirty, "log": self.store.data["log"][-15:][::-1]}
 
     def moodboard(self) -> dict[str, Any]:
         groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
@@ -461,18 +567,71 @@ class CatalogService:
                 "name": sub, "status": meta.get("status", "Manual"), "description": meta.get("description", ""),
                 "common": summ["common"], "themes": summ["themes"], "aesthetics": summ["aesthetics"],
                 "moods": summ["moods"], "palette": summ["palette"], "theme_line": summ["theme_line"],
-                "reels": [{"id": r["reel_id"], "link": r.get("link"), "thumb": r.get("thumb_url"), "frames": r.get("frames") or [],
-                           "subject": (r.get("params") or {}).get("main_subject", ""),
-                           "confidence": (r.get("classification") or {}).get("confidence"),
-                           "status": r.get("processing_status"), "upload_status": (r.get("manual") or {}).get("upload_status") or r.get("upload_status"),
-                           "tags": (r.get("classification") or {}).get("supporting_tags") or [],
-                           "reason": (r.get("classification") or {}).get("reason", ""),
-                           "flags": (r.get("classification") or {}).get("flags") or [],
-                           "added": r.get("categorized_at") or r.get("date_added")} for r in recs]})
+                "reels": [self._tile(r) for r in recs]})
         out = sorted(cats.values(), key=lambda c: -c["count"])
         for c in out:
             c["subcategories"].sort(key=lambda s: -len(s["reels"]))
         pending = [{"id": r["reel_id"], "status": r.get("processing_status"), "error": r.get("error")}
                    for r in self.store.records.values() if r.get("processing_status") in ("Queued", "Processing", "Failed")]
         return {"generated_at": now(), "total": len(self.store.records), "categories": out, "pending": pending,
+                "buckets": self.buckets(),
                 "workbook_written_at": self.store.data.get("workbook_written_at")}
+
+    @staticmethod
+    def _tile(rec: dict[str, Any]) -> dict[str, Any]:
+        """One reel as the frontend renders it (mood board tile and search result share this shape)."""
+        src = _source_of(rec)
+        # how the analyzer page (port 8000) opens this reel: ?open=reel:<shortcode> or ?open=upload:<file>
+        studio_key = f"reel:{rec['reel_id']}" if src == "Instagram DM" else (
+            f"upload:{rec['video_file']}" if rec.get("video_file") else None)
+        return {"id": rec["reel_id"], "link": rec.get("link"), "thumb": rec.get("thumb_url"), "studio_key": studio_key,
+                "frames": rec.get("frames") or [],
+                "subject": (rec.get("params") or {}).get("main_subject", ""),
+                "confidence": (rec.get("classification") or {}).get("confidence"),
+                "status": rec.get("processing_status"),
+                "source": _source_of(rec),
+                "upload_status": (rec.get("manual") or {}).get("upload_status") or rec.get("upload_status"),
+                "tags": (rec.get("classification") or {}).get("supporting_tags") or [],
+                "occasions": (rec.get("params") or {}).get("occasion") or [],
+                "formats": (rec.get("params") or {}).get("format") or [],
+                "reason": (rec.get("classification") or {}).get("reason", ""),
+                "flags": (rec.get("classification") or {}).get("flags") or [],
+                "manual": bool((rec.get("manual") or {}).get("category")),
+                "approved": bool((rec.get("manual") or {}).get("approved")),
+                "manual_note": (rec.get("manual") or {}).get("notes", ""),
+                "engine_pick": " > ".join(x for x in ((rec.get("classification") or {}).get("primary_category"),
+                                                      (rec.get("classification") or {}).get("subcategory")) if x),
+                "added": rec.get("categorized_at") or rec.get("date_added")}
+
+    def _warm_search(self) -> None:
+        """Import scikit-learn and fit a tiny matrix once, off the request path (first search would stall)."""
+        try:
+            from sklearn.feature_extraction.text import TfidfVectorizer
+
+            TfidfVectorizer().fit_transform(["warm up the similarity index"])
+            from . import search as sim  # noqa: F401 - import cost paid here, not on the first search
+            log.info("Catalog: similarity search ready")
+        except Exception:  # noqa: BLE001 - search degrades to empty results, never breaks the app
+            log.exception("Catalog: could not warm the similarity search")
+
+    def search(self, query: str, limit: int = 24) -> dict[str, Any]:
+        """Reels most similar to a free-text query, using TF-IDF vector cosine similarity."""
+        from . import search as sim
+
+        query = (query or "").strip()
+        hits = sim.rank(self.store.records, query, limit)
+        # match is absolute (how much of the query the reel contains), not relative to the best hit,
+        # so a query that matches nothing shows nothing; hide the hits under the cutoff.
+        kept = [(rid, score, match) for rid, score, match in hits if match >= MIN_MATCH]
+        hidden = len(hits) - len(kept)
+        results = []
+        for rid, score, match in kept:
+            rec = self.store.records.get(rid)
+            if rec is None:
+                continue
+            cat, sub = wbk.final_category(rec)
+            tile = self._tile(rec)
+            tile.update({"score": round(score, 4), "match": round(match, 4), "category": cat, "subcategory": sub})
+            results.append(tile)
+        return {"query": query, "count": len(results), "results": results,
+                "min_match": MIN_MATCH, "hidden_below_min": hidden}

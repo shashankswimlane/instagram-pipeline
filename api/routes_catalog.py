@@ -15,6 +15,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
+from pydantic import BaseModel
 
 from catalog import get_catalog
 from catalog.service import VIDEO_EXT, _safe_id
@@ -38,6 +39,12 @@ def catalog_moodboard():
     return get_catalog().moodboard()
 
 
+@router.get("/api/catalog/search")
+def catalog_search(q: str = "", limit: int = 24):
+    """Reels most similar to a free-text query (TF-IDF vector cosine similarity)."""
+    return get_catalog().search(q, limit=max(1, min(limit, 100)))
+
+
 @router.get("/api/catalog/reels/{reel_id}")
 def catalog_reel(reel_id: str):
     rec = get_catalog().store.records.get(reel_id)
@@ -49,8 +56,8 @@ def catalog_reel(reel_id: str):
 @router.get("/api/catalog/workbook")
 def catalog_workbook():
     svc = get_catalog()
-    if not svc.workbook_path.is_file():
-        svc.sync_workbook()
+    if not svc.workbook_path.is_file() or svc.workbook_dirty:
+        svc.sync_workbook()  # include reels categorized since the last batched write
     if not svc.workbook_path.is_file():
         raise HTTPException(status_code=409, detail="The workbook could not be written yet")
     return FileResponse(svc.workbook_path, filename=svc.workbook_path.name,
@@ -70,6 +77,38 @@ def catalog_recategorize(reel_id: str):
     if not queued and reel_id not in svc.store.records:
         raise HTTPException(status_code=404, detail="No analyzed reel with that id")
     return {"queued": queued}
+
+
+class BucketChange(BaseModel):
+    category: str = ""
+    subcategory: str = ""
+    notes: str = ""
+
+
+@router.post("/api/catalog/reels/{reel_id}/bucket")
+def catalog_set_bucket(reel_id: str, body: BucketChange):
+    """Move a reel to another bucket from the mood board, with the reviewer's reason."""
+    try:
+        return get_catalog().set_manual(reel_id, body.category, body.subcategory, body.notes)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="No reel with that id")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+class Approval(BaseModel):
+    notes: str = ""
+
+
+@router.post("/api/catalog/reels/{reel_id}/approve")
+def catalog_approve(reel_id: str, body: Approval):
+    """Confirm a reel's current bucket (and its category, if that is still a proposal)."""
+    try:
+        return get_catalog().approve(reel_id, body.notes)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="No reel with that id")
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 @router.post("/api/catalog/sync")

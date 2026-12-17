@@ -124,7 +124,8 @@ def init_db() -> None:
         """
     )
     # job_id / video_file let the Inhouse UI follow a running job live and play the reel.
-    for col in ("job_id", "video_file"):
+    # resent_at: when a reel that was already in the list was DM'd again (shown as a popup on the pages)
+    for col in ("job_id", "video_file", "resent_at"):
         try:
             conn.execute(f"ALTER TABLE reels ADD COLUMN {col} TEXT")
         except sqlite3.OperationalError:
@@ -346,6 +347,8 @@ def set_progress(shortcode: str, text: str) -> None:
     conn.close()
 
 
+RUN_MODE: dict[str, str] = {}  # shortcode -> "resume" | "restart" for the next run (set by retry)
+
 DELETED: set[str] = set()  # reels deleted while the worker had them; it stops at the next check
 
 
@@ -368,7 +371,8 @@ def _run_shot_job(video: Path, shortcode: str) -> dict:
     # submit (the extractor allows one job at a time; 429 = busy, wait and retry)
     while True:
         resp = requests.post(f"{INHOUSE_BASE_URL}/api/analyze-shots",
-                             data={"filename": filename, "frames_per_shot": str(FRAMES_PER_SHOT)}, timeout=120)
+                             data={"filename": filename, "frames_per_shot": str(FRAMES_PER_SHOT),
+                                   "mode": RUN_MODE.get(shortcode, "full")}, timeout=120)
         if resp.status_code == 429 and time.time() < deadline:
             set_progress(shortcode, "Waiting: the analyser is busy with another video")
             time.sleep(15)
@@ -378,6 +382,7 @@ def _run_shot_job(video: Path, shortcode: str) -> dict:
         job = resp.json()
         break
     job_id = job["job_id"]
+    RUN_MODE.pop(shortcode, None)
     set_job_info(shortcode, job_id=job_id)
     log.info("Reel %s: shot job %s started (cached=%s)", shortcode, job_id, job.get("cached"))
     misses = 0
@@ -560,7 +565,8 @@ async def receive_webhook(request: Request, background: BackgroundTasks):
                              "updated_at=CURRENT_TIMESTAMP WHERE shortcode=?", (shortcode,))
                 queued.append(shortcode)
             else:
-                conn.execute("UPDATE reels SET updated_at=CURRENT_TIMESTAMP WHERE shortcode=?", (shortcode,))
+                conn.execute("UPDATE reels SET updated_at=CURRENT_TIMESTAMP, resent_at=CURRENT_TIMESTAMP WHERE shortcode=?",
+                             (shortcode,))
                 log.info("Reel %s was sent again (already %s)", shortcode, row[0] if row else "?")
         conn.commit()
         conn.close()
@@ -588,9 +594,11 @@ def health():
 
 def local_only(request: Request) -> None:
     """Dashboard/data routes are for this PC only. Requests arriving through the
-    Cloudflare tunnel carry CF headers (and a non-loopback Host) - reject them."""
+    Cloudflare or ngrok tunnel carry proxy headers (and a non-loopback Host) - reject them."""
     host = (request.headers.get("host") or "").split(":")[0]
-    if request.headers.get("cf-connecting-ip") or request.headers.get("cf-ray") or host not in ("127.0.0.1", "localhost"):
+    h = request.headers
+    if h.get("cf-connecting-ip") or h.get("cf-ray") or h.get("x-forwarded-for") or h.get("x-forwarded-host") \
+            or host not in ("127.0.0.1", "localhost"):
         raise HTTPException(status_code=404, detail="not found")
 
 
@@ -617,7 +625,9 @@ def media(name: str, request: Request):
 
 
 @app.post("/reels/{shortcode}/retry")
-def retry_reel(shortcode: str, request: Request, background: BackgroundTasks):
+def retry_reel(shortcode: str, request: Request, background: BackgroundTasks, mode: str = "full"):
+    """mode=resume describes only the shots the last run left without a description;
+    mode=restart analyses the reel again from scratch."""
     local_only(request)
     conn = sqlite3.connect(DB_PATH)
     row = conn.execute("SELECT url,status FROM reels WHERE shortcode=?", (shortcode,)).fetchone()
@@ -627,7 +637,10 @@ def retry_reel(shortcode: str, request: Request, background: BackgroundTasks):
     if row[1] in ("queued", "processing"):
         conn.close()
         return {"ok": False, "detail": "already running"}
-    conn.execute("UPDATE reels SET status='queued', message='', job_id='', held=0, updated_at=CURRENT_TIMESTAMP WHERE shortcode=?", (shortcode,))
+    if mode in ("resume", "restart"):
+        RUN_MODE[shortcode] = mode
+    note = {"resume": "Resuming: describing the missing shots", "restart": "Restarting from scratch"}.get(mode, "")
+    conn.execute("UPDATE reels SET status='queued', message=?, job_id='', held=0, updated_at=CURRENT_TIMESTAMP WHERE shortcode=?", (note, shortcode))
     conn.commit()
     conn.close()
     background.add_task(process_reel, shortcode, row[0])
@@ -734,7 +747,7 @@ def list_reels(request: Request, limit: int = 50):
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     rows = conn.execute(
-        "SELECT shortcode,url,status,message,frames,result_json,job_id,video_file,queue_pos,held,created_at,updated_at "
+        "SELECT shortcode,url,status,message,frames,result_json,job_id,video_file,queue_pos,held,created_at,updated_at,resent_at "
         "FROM reels ORDER BY created_at DESC LIMIT ?", (limit,)
     ).fetchall()
     conn.close()
@@ -751,6 +764,11 @@ def list_reels(request: Request, limit: int = 50):
                     urls = (shots[0].get("keyframe_urls") or []) if shots else []
                     item["thumb"] = urls[len(urls) // 2] if urls else None
                     item["duration"] = (res.get("video") or {}).get("duration_s")
+                    described = sum(1 for sh in shots if (sh.get("description") or {}).get("summary")
+                                    or (sh.get("description") or {}).get("video_prompt"))
+                    item["described"] = described
+                    item["prompt_ok"] = bool(res.get("recreation_prompt"))
+                    item["pending"] = bool(shots) and (described < len(shots) or not res.get("recreation_prompt"))
                 else:
                     item["thumb"] = (res.get("keyframes") or [None])[0]
                     item["duration"] = res.get("video_duration")

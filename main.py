@@ -46,8 +46,10 @@ async def serve_index():
 @app.get("/uploads/{filename}")
 async def serve_uploaded_video(filename: str):
     """Serves uploaded MP4 video files for local player preview."""
-    file_path = UPLOADS_DIR / filename
-    if not file_path.exists():
+    # Only plain file names inside uploads/: a backslash or ".." must not reach other folders (.env).
+    root = UPLOADS_DIR.resolve()
+    file_path = (UPLOADS_DIR / filename).resolve()
+    if file_path.parent != root or not file_path.is_file():
         raise HTTPException(status_code=404, detail="Video file not found.")
     return FileResponse(file_path)
 

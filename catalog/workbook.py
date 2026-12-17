@@ -50,9 +50,10 @@ TOP = Alignment(vertical="top")
 # (header, width, key)  key = field read from the flattened row dict
 MASTER_COLS = [
     ("Reel ID", 15, "reel_id"), ("Reel Link", 30, "link"), ("Thumbnail", 11, "thumb"),
-    ("Upload Status", 13, "upload_status"), ("Main Subject", 38, "main_subject"),
+    ("Source", 16, "source"), ("Publish State", 13, "upload_status"), ("Main Subject", 38, "main_subject"),
     ("Identified Parameters", 42, "identified"), ("Primary Category", 22, None), ("Subcategory", 22, None),
-    ("Supporting Tags", 26, "tags"), ("Visual Aesthetic", 22, "aesthetic"), ("Mood", 20, "mood"),
+    ("Supporting Tags", 26, "tags"), ("Occasion", 16, "occasion"), ("Format", 18, "format"),
+    ("Product Advertised", 26, "product"), ("Visual Aesthetic", 22, "aesthetic"), ("Mood", 20, "mood"),
     ("Classification Reason", 55, "reason"), ("Confidence Score", 11, "confidence"),
     ("Processing Status", 14, "status"), ("Date Added", 17, "date_added"),
     ("Review Flags", 34, "flags"), ("Content Type", 13, "content_type"), ("Key Elements", 30, "key_elements"),
@@ -61,9 +62,9 @@ MASTER_COLS = [
     ("Why Not Other Categories", 45, "why_not"), ("Engine Category", 22, "engine_cat"),
     ("Engine Subcategory", 22, "engine_sub"), ("Manual Primary Category", 22, "manual_cat"),
     ("Manual Subcategory", 22, "manual_sub"), ("Reviewer Notes", 30, "notes"),
-    ("Parameter Source", 24, "mode"), ("Source", 12, "source"), ("Last Updated", 17, "updated_at"),
+    ("Parameter Source", 24, "mode"), ("Last Updated", 17, "updated_at"),
 ]
-EDITABLE = {"Upload Status", "Manual Primary Category", "Manual Subcategory", "Reviewer Notes"}
+EDITABLE = {"Publish State", "Manual Primary Category", "Manual Subcategory", "Reviewer Notes"}
 COL = {h: i + 1 for i, (h, _, _) in enumerate(MASTER_COLS)}
 
 
@@ -75,6 +76,25 @@ def _join(v: Any) -> str:
     if isinstance(v, (list, tuple)):
         return ", ".join(str(x) for x in v if x)
     return "" if v is None else str(v)
+
+
+# Stored values are Uploaded/Upcoming. The sheet shows Published/Scheduled, which cannot be mistaken
+# for "this file was uploaded to the app" now that a Source column sits next to it.
+PUBLISH_LABEL = {"Uploaded": "Published", "Upcoming": "Scheduled"}
+PUBLISH_VALUE = {v: k for k, v in PUBLISH_LABEL.items()}
+
+
+def publish_label(rec: dict[str, Any]) -> str:
+    raw = (rec.get("manual") or {}).get("upload_status") or rec.get("upload_status") or ""
+    return PUBLISH_LABEL.get(raw, raw)
+
+
+def source_label(rec: dict[str, Any]) -> str:
+    """Where the reel came from: Instagram DM, Inbox folder or Upload (a link alone implies DM)."""
+    src = (rec.get("source") or "").strip()
+    if src:
+        return src
+    return "Instagram DM" if "instagram.com/reel/" in (rec.get("link") or "") else "Upload"
 
 
 def flatten(rec: dict[str, Any]) -> dict[str, Any]:
@@ -96,9 +116,10 @@ def flatten(rec: dict[str, Any]) -> dict[str, Any]:
         reason = f"Manually corrected (engine said {c.get('primary_category')} > {c.get('subcategory')}). " + reason
     return {
         "reel_id": rec.get("reel_id"), "link": rec.get("link") or "", "thumb": rec.get("thumb_url") or "",
-        "upload_status": m.get("upload_status") or rec.get("upload_status") or "",
+        "source": source_label(rec), "upload_status": publish_label(rec),
         "main_subject": p.get("main_subject", ""), "identified": identified,
-        "tags": _join(c.get("supporting_tags")), "aesthetic": _join(p.get("visual_aesthetic")),
+        "tags": _join(c.get("supporting_tags")), "occasion": _join(p.get("occasion")), "format": _join(p.get("format")),
+        "product": p.get("product_advertised", ""), "aesthetic": _join(p.get("visual_aesthetic")),
         "mood": _join(p.get("mood")), "reason": reason,
         "confidence": c.get("confidence") if c else None,
         "status": rec.get("processing_status", ""), "date_added": rec.get("date_added", ""),
@@ -109,7 +130,7 @@ def flatten(rec: dict[str, Any]) -> dict[str, Any]:
         "context": p.get("context", ""), "property": prop_txt, "why_not": c.get("why_not", ""),
         "engine_cat": c.get("primary_category", ""), "engine_sub": c.get("subcategory", ""),
         "manual_cat": m.get("category", ""), "manual_sub": m.get("subcategory", ""), "notes": m.get("notes", ""),
-        "mode": p.get("_mode", ""), "source": rec.get("source", ""), "updated_at": rec.get("updated_at", ""),
+        "mode": p.get("_mode", ""), "updated_at": rec.get("updated_at", ""),
     }
 
 
@@ -162,7 +183,9 @@ def harvest(path: Path) -> dict[str, Any]:
                     if not rid:
                         continue
                     get = lambda h: (str(row[idx[h]]).strip() if h in idx and idx[h] < len(row) and row[idx[h]] is not None else "")
-                    out["reels"][str(rid)] = {"upload_status": get("Upload Status"), "category": get("Manual Primary Category"),
+                    publish = get("Publish State") or get("Upload Status")  # older workbooks used the old header
+                    out["reels"][str(rid)] = {"upload_status": PUBLISH_VALUE.get(publish, publish),
+                                              "category": get("Manual Primary Category"),
                                               "subcategory": get("Manual Subcategory"), "notes": get("Reviewer Notes")}
         if S_CATS in wb.sheetnames:
             rows = wb[S_CATS].iter_rows(values_only=True)
@@ -258,11 +281,12 @@ def _master(ws, records: list[dict[str, Any]], base_url: str) -> None:
         for h in ("Primary Category", "Subcategory"):
             ws.cell(row=i, column=COL[h]).font = F_BOLD
     ws.auto_filter.ref = f"A1:{get_column_letter(len(MASTER_COLS))}{last}"
-    dv = DataValidation(type="list", formula1='"Uploaded,Upcoming"', allow_blank=True)
+    dv = DataValidation(type="list", formula1='"Published,Scheduled"', allow_blank=True)
     ws.add_data_validation(dv)
-    dv.add(f"{L('Upload Status')}2:{L('Upload Status')}5000")
+    dv.add(f"{L('Publish State')}2:{L('Publish State')}5000")
     notes = {
-        "Upload Status": "Editable: Uploaded (already published) or Upcoming (planned). Your value is kept on every update.",
+        "Source": "Where the reel came from: Instagram DM, Inbox folder (reel_catalog/inbox) or Upload (this app).",
+        "Publish State": "Editable: Published (already live on Instagram) or Scheduled (planned). Your value is kept on every update.",
         "Manual Primary Category": "Editable: type a category here to correct the engine. Kept on every update and wins over the engine.",
         "Manual Subcategory": "Editable: the subcategory for your manual correction.",
         "Reviewer Notes": "Editable: free notes, kept on every update.",
@@ -381,8 +405,10 @@ def _dashboard(ws, records: list[dict[str, Any]], cats: list[dict[str, Any]], st
     ws["C2"].font = F_NOTE
 
     kpis = [("Total reels", f"=COUNTA({m}$A:$A)-1"),
-            ("Uploaded reels", f'=COUNTIF({m}${L("Upload Status")}:${L("Upload Status")},"Uploaded")'),
-            ("Upcoming reels", f'=COUNTIF({m}${L("Upload Status")}:${L("Upload Status")},"Upcoming")'),
+            ("Published reels", f'=COUNTIF({m}${L("Publish State")}:${L("Publish State")},"Published")'),
+            ("Scheduled reels", f'=COUNTIF({m}${L("Publish State")}:${L("Publish State")},"Scheduled")'),
+            ("From Instagram DM", f'=COUNTIF({m}${L("Source")}:${L("Source")},"Instagram DM")'),
+            ("Uploaded here", f'=COUNTIF({m}${L("Source")}:${L("Source")},"Upload")'),
             ("Needs review", f'=COUNTIF({m}${L("Processing Status")}:${L("Processing Status")},"Needs Review")'),
             ("Categories in use", None)]
     used = {final_category(r)[0] for r in records if final_category(r)[0]}
@@ -435,7 +461,8 @@ def _dashboard(ws, records: list[dict[str, Any]], cats: list[dict[str, Any]], st
     ws.cell(row=r, column=1, value="Most common parameters").font = F_TITLE
     ws.cell(row=r, column=3, value="Counted by the engine across all reels at the last update.").font = F_NOTE
     r += 1
-    groups = {"Key Elements": "key_elements", "Theme": "theme", "Visual Aesthetic": "visual_aesthetic", "Mood": "mood", "Setting": "setting"}
+    groups = {"Key Elements": "key_elements", "Theme": "theme", "Visual Aesthetic": "visual_aesthetic", "Mood": "mood", "Setting": "setting",
+              "Occasion": "occasion", "Format": "format"}
     heads = []
     for g in groups:
         heads += [g, "#"]
