@@ -1,0 +1,58 @@
+"""Settings for the hashtag top-Reels tool.
+
+Reads hashtag_reels/.env first. Anything missing there falls back to the
+webhook's instagram_pipeline/.env (same IG_USER_ID), then to the process
+environment. Nothing secret is ever written to the repo.
+"""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+DATA_DIR = Path(os.environ.get("HR_DATA_DIR", HERE / "data"))
+STATIC_DIR = HERE / "static"
+
+
+def _read_env_file(path: Path) -> dict[str, str]:
+    out: dict[str, str] = {}
+    if not path.exists():
+        return out
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        out[k.strip()] = v.strip().strip('"').strip("'")
+    return out
+
+
+def load_settings() -> dict:
+    own = _read_env_file(HERE / ".env")
+    webhook = _read_env_file(HERE.parent / "instagram_pipeline" / ".env")
+
+    def get(key: str, default: str = "", *alts: str) -> str:
+        for k in (key, *alts):
+            for src in (own, os.environ, webhook):
+                if src.get(k):
+                    return src[k]
+        return default
+
+    return {
+        # HR_ACCESS_TOKEN wins so a hashtag-capable token can live beside the
+        # webhook's DM token without replacing it.
+        "access_token": get("HR_ACCESS_TOKEN", "", "IG_ACCESS_TOKEN"),
+        "ig_user_id": get("HR_IG_USER_ID", "", "IG_USER_ID"),
+        "graph_base": get("HR_GRAPH_BASE", "https://graph.facebook.com/v21.0").rstrip("/"),
+        "request_delay": float(get("HR_REQUEST_DELAY", "1.0")),
+        "page_limit": max(1, min(50, int(get("HR_PAGE_LIMIT", "25")))),
+        "port": int(get("HR_PORT", "8020")),
+    }
+
+
+# Hard rules from Meta's docs / the spec.
+QUOTA_LIMIT = 30                 # unique hashtags
+QUOTA_WINDOW_SECONDS = 7 * 24 * 3600
+REELS_PER_HASHTAG = 5
+MAX_RESULTS_PER_HASHTAG = 200    # top_media result cap
+MAX_PAGE_SIZE = 50
