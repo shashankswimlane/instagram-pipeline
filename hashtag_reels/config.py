@@ -51,6 +51,10 @@ def load_settings() -> dict:
         "recent_fallback": get("HR_RECENT_FALLBACK", "1") != "0",
         # Items of top_media to check per hashtag (cap 200). Until Reels join
         # top_media (16 Feb 2027) one page is enough; raise it to 200 then.
+        # recent_media: read this many items per hashtag (cap 200) and keep the
+        # 5 Reels with the most likes + comments, instead of the first 5.
+        "rank_by_engagement": get("HR_RANK_BY_ENGAGEMENT", "1") != "0",
+        "recent_scan": max(1, min(200, int(get("HR_RECENT_SCAN", "200")))),
         "top_media_scan": max(1, min(200, int(get("HR_TOP_MEDIA_SCAN", "50")))),
         # The 8010 pipeline that downloads + hands reels to 8000 for shot detailing.
         "pipeline_url": get("HR_PIPELINE_URL", "http://127.0.0.1:8010").rstrip("/"),

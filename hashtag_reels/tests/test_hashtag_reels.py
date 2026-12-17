@@ -386,3 +386,27 @@ def test_no_media_url_is_not_sent(env, tmp_path):
     link = PipelineLink(store, {"pipeline_url": "http://p"}, tmp_path, eng.log, http=http)
     link.tick()
     assert store.buckets()["coffee"][0]["pipeline_status"] == "no_media" and http.posts == []
+
+
+def test_recent_media_keeps_most_liked_reels(env):
+    eng, store, h = env
+    c = h["c"]
+    c.pages = {"id_coffee": media(60, video_every=10**9 + 1, prefix="t")[1:]}   # top: no videos
+    calls = []
+
+    def recent(hid, limit, after=None):
+        calls.append(after)
+        start = int(after or 0)
+        items = media(150, video_every=1, prefix="r")[start:start + limit]
+        for it in items:                       # likes peak in the middle of the feed
+            n = int(it["id"][1:])
+            it["like_count"], it["comments_count"] = 1000 - abs(n - 100) * 10, 0
+        nxt = start + limit
+        return {"data": items, "paging": {"cursors": {"after": str(nxt)}, "next": "u"} if nxt < 150 else {}}
+    c.recent_media_page = recent
+    eng.run(["coffee"]); wait_done(eng)
+    reels = store.latest_run()["results"]["coffee"]["reels"]
+    assert [r["id"] for r in reels] == ["r100", "r99", "r101", "r98", "r102"] or \
+        sorted(r["id"] for r in reels) == sorted(["r100", "r99", "r101", "r98", "r102"])
+    assert reels[0]["id"] == "r100" and len(calls) == 6     # read all 150 (pages of 25)
+    assert store.quota_used() == 1

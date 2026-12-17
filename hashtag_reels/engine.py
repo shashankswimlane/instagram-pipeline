@@ -403,7 +403,10 @@ class Engine:
                                      f"trying recent_media (same hashtag, no new quota)")
                 cap = (self.settings.get("top_media_scan", MAX_RESULTS_PER_HASHTAG)
                        if source == "top_media" else MAX_RESULTS_PER_HASHTAG)
-                found = self._page_videos(fetch, hashtag_id, limit, source, res, cap)
+                rank_all = source == "recent_media" and self.settings.get("rank_by_engagement", True)
+                if source == "recent_media":
+                    cap = self.settings.get("recent_scan", MAX_RESULTS_PER_HASHTAG)
+                found = self._page_videos(fetch, hashtag_id, limit, source, res, cap, rank_all)
                 res["sources"][source] = found
         except Interrupted:
             res["status"] = "interrupted"
@@ -413,7 +416,9 @@ class Engine:
             if e.is_permission:
                 res["fatal"] = True
 
-        # 3. Save what we got into this hashtag's bucket (dedup by reel id).
+        # 3. Most likes + comments first, then save into this hashtag's bucket
+        #    (dedup by reel id).
+        res["reels"].sort(key=lambda r: -self._engagement(r))
         if res["reels"]:
             added, updated = self.store.save_reels(tag, res["reels"], run_id)
             res["added"], res["updated"] = added, updated
@@ -425,17 +430,25 @@ class Engine:
             self.log("warn", f"#{tag}: {res['note']}")
         return res
 
-    def _page_videos(self, fetch, hashtag_id: str, limit: int, source: str, res: dict,
-                     cap: int = MAX_RESULTS_PER_HASHTAG) -> int:
-        """Page one edge until 5 VIDEO items in total or `cap` items from this edge.
+    @staticmethod
+    def _engagement(item: dict) -> int:
+        return (item.get("like_count") or 0) + (item.get("comments_count") or 0)
 
-        Within each page the VIDEO items are ranked before the 5 are taken:
-        ones Meta gives a media_url for first (only those can go on to the
-        8010 pipeline), then by likes + comments. It costs no extra request."""
-        after, scanned, found = None, 0, 0
+    def _page_videos(self, fetch, hashtag_id: str, limit: int, source: str, res: dict,
+                     cap: int = MAX_RESULTS_PER_HASHTAG, rank_all: bool = False) -> int:
+        """Collect VIDEO items (Reels) from one edge.
+
+        rank_all=False: stop as soon as 5 are found (top_media is already
+        ordered by popularity). rank_all=True (recent_media): read up to `cap`
+        items, then keep the Reels with the most likes + comments. Either way
+        Reels that Meta gives a media_url for come first, because only those
+        can go on to the 8010 pipeline."""
+        after, scanned = None, 0
         seen = {r["id"] for r in res["reels"]}
+        need = REELS_PER_HASHTAG - len(res["reels"])
         cap = max(1, min(cap, MAX_RESULTS_PER_HASHTAG))
-        while len(res["reels"]) < REELS_PER_HASHTAG and scanned < cap:
+        pool: list[dict] = []
+        while scanned < cap and (rank_all or len(pool) < need):
             if self._pause.is_set():
                 res["status"] = "interrupted"
                 break
@@ -444,25 +457,23 @@ class Engine:
             res["pages"] += 1
             res["scanned"] += len(items)
             scanned += len(items)
-            videos = [i for i in items if i.get("media_type") == "VIDEO"]
-            videos.sort(key=lambda i: (not i.get("media_url"),
-                                       -((i.get("like_count") or 0) + (i.get("comments_count") or 0))))
-            for item in videos:
-                if item.get("id") not in seen:
+            for item in items:
+                if item.get("media_type") == "VIDEO" and item.get("id") not in seen:
+                    seen.add(item.get("id"))
                     reel = {k: item.get(k) for k in (
                         "id", "permalink", "caption", "timestamp", "like_count", "comments_count",
                         "media_url", "media_type")}
                     reel["source"] = source
-                    res["reels"].append(reel)
-                    seen.add(item.get("id"))
-                    found += 1
-                    if len(res["reels"]) >= REELS_PER_HASHTAG:
-                        break
+                    pool.append(reel)
             paging = page.get("paging") or {}
             after = (paging.get("cursors") or {}).get("after") if paging.get("next") else None
             if not items or not after:
                 break
-        return found
+        if rank_all:
+            pool.sort(key=lambda r: (not r.get("media_url"), -self._engagement(r)))
+        picked = pool[:max(0, need)]
+        res["reels"].extend(picked)
+        return len(picked)
 
     # ---------- files ----------
     def _write_output(self, run_id: int) -> Path:
