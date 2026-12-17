@@ -40,6 +40,13 @@ LOCAL_URL = "http://127.0.0.1:8010"
 GRAPH = "https://graph.facebook.com/v21.0"
 CALLBACK_PATH = "/webhook/instagram"
 CHECK_EVERY_S = 60
+# The tunnel is checked every minute (local, free). Meta's webhook settings are
+# read only when the tunnel address changes, after a problem, on "Check now", or
+# every META_CHECK_EVERY_S. Reading them every minute cost ~60 Graph calls an hour
+# against the app's small hourly limit, which the hashtag tool (8020) shares.
+META_CHECK_EVERY_S = int(os.getenv("META_CHECK_EVERY_S", "1800"))
+_meta_cache = {"at": 0.0, "host": None, "sub": None, "err": None}
+_force_meta = threading.Event()
 
 _lock = threading.Lock()
 _state: dict = {}
@@ -81,7 +88,21 @@ def status() -> dict:
 
 
 def check_now() -> None:
+    _force_meta.set()
     _wake.set()
+
+
+def _meta_subscription_cached(host: str | None) -> tuple[dict | None, str | None]:
+    """Meta's webhook subscription, re-read only when it can have changed."""
+    c = _meta_cache
+    fresh = (time.time() - c["at"] < META_CHECK_EVERY_S and c["host"] == host
+             and c["err"] is None and c["sub"] is not None and not _force_meta.is_set())
+    if fresh:
+        return c["sub"], None
+    _force_meta.clear()
+    sub, err = _meta_subscription()
+    c.update(at=time.time(), host=host, sub=sub, err=err)
+    return sub, err
 
 
 # ------------------------------------------------------------------ tunnel
@@ -278,7 +299,7 @@ def run_check() -> dict:
             public = _public_ok(host)
 
     expected = f"https://{host}{CALLBACK_PATH}" if host else None
-    sub, meta_err = _meta_subscription()
+    sub, meta_err = _meta_subscription_cached(host)
     callback = (sub or {}).get("callback_url")
     if expected and public and sub is not None and callback != expected:
         err = _meta_point_to(host)
@@ -288,7 +309,8 @@ def run_check() -> dict:
             log.info("Meta webhook re-pointed to %s", expected)
             with _lock:
                 _state["webhook_repointed_at"] = _now()
-            sub, meta_err = _meta_subscription()
+            _force_meta.set()
+            sub, meta_err = _meta_subscription_cached(host)
             callback = (sub or {}).get("callback_url")
 
     fields = [f.get("name") for f in (sub or {}).get("fields", [])]

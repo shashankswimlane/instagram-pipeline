@@ -247,3 +247,30 @@ to 8010 before this step existed were put on hold in 8010's queue and now
 wait for approval as well. Recent Reels are picked by likes + comments
 (`HR_RANK_BY_ENGAGEMENT`, `HR_RECENT_SCAN`). Previews play from the local copy
 at `/media/<shortcode>.mp4`, since Instagram's CDN refuses to play in other sites.
+
+## Saving Meta calls (why the hourly limit was hit so fast)
+
+Checked 2026-12-17 with Meta's own usage headers:
+
+- Calls about the Instagram account (`/<ig_user_id>`, its media) are counted
+  per account (`x-business-use-case-usage`, `type: instagram`) and were at 1%.
+- The hashtag endpoints and `/me` fall under the **app-level platform limit**
+  (`x-app-usage`), which is shared by every caller of the app: this tool, and
+  the 8010 delivery watchdog, which read the webhook subscription with the
+  app token **every minute** (~60 calls/hour, all day).
+
+What changed:
+
+- 8010 `delivery.py` reads Meta's webhook settings only when the tunnel address
+  changes, after a problem, on "Check now", or every 30 min
+  (`META_CHECK_EVERY_S`): ~2 calls/hour instead of ~60.
+- On Meta's hourly limit (#4/#17/#32/#613) the client retries once after 60 s,
+  then the run pauses (no more calls) and resumes by itself ~65 min later
+  (`HR_THROTTLE_PAUSE_S`), or when someone presses Run. Previously each
+  blocked call was retried 5 times, and every retry counted.
+- `top_media` is skipped until 16 Feb 2027 (`HR_SKIP_TOP_MEDIA_BEFORE`), since
+  it cannot return Reels before then.
+- recent_media reads 100 posts per tag by default (`HR_RECENT_SCAN`), 2 calls.
+- Each response's usage headers are written to the log panel.
+
+A tag now costs 2 calls (3 if its id isn't cached yet).

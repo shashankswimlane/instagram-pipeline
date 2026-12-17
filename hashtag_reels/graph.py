@@ -37,6 +37,12 @@ class GraphError(Exception):
         return "hashtag" in m and ("limit" in m or "30" in m)
 
     @property
+    def is_app_throttle(self) -> bool:
+        """Meta's hourly app / user / account limit. Every retry counts as a
+        call and keeps the block going, so these are not hammered."""
+        return self.code in RATE_LIMIT_CODES
+
+    @property
     def is_permission(self) -> bool:
         return self.code in (10, 200, 190) or "public content access" in str(self).lower()
 
@@ -49,7 +55,8 @@ class GraphClient:
     def __init__(self, base: str, token: str, ig_user_id: str, *, delay: float = 1.0,
                  log: Callable[[str, str], None] = lambda lvl, msg: None,
                  wait: Callable[[float], bool] | None = None,
-                 max_retries: int = 5, session: requests.Session | None = None):
+                 max_retries: int = 5, session: requests.Session | None = None,
+                 throttle_retries: int = 1):
         self.base = base.rstrip("/")
         self.token = token
         self.ig_user_id = ig_user_id
@@ -58,6 +65,7 @@ class GraphClient:
         # wait(seconds) -> True if interrupted by a pause request.
         self.wait = wait or (lambda s: (time.sleep(s), False)[1])
         self.max_retries = max_retries
+        self.throttle_retries = throttle_retries
         self.http = session or requests.Session()
         self.request_count = 0
 
@@ -108,8 +116,9 @@ class GraphClient:
                 body = resp.json()
             except ValueError:
                 body = {}
+            usage = self._usage(resp)
             if resp.ok and "error" not in body:
-                self.log("ok", f"{resp.status_code} {label}")
+                self.log("ok", f"{resp.status_code} {label}{usage}")
                 return body
 
             e = body.get("error", {}) if isinstance(body, dict) else {}
@@ -117,17 +126,34 @@ class GraphClient:
                              code=e.get("code"), subcode=e.get("error_subcode"))
             throttled = resp.status_code == 429 or err.code in RATE_LIMIT_CODES
             retryable = throttled or resp.status_code >= 500 or e.get("is_transient")
-            if retryable and not err.is_hashtag_quota and attempt < self.max_retries:
+            # Meta's hourly limit (#4/#17/#32/#613): one slow retry, then give up
+            # so the run pauses instead of spending more calls on a closed door.
+            limit = self.throttle_retries if err.is_app_throttle else self.max_retries
+            if retryable and not err.is_hashtag_quota and attempt < limit:
                 attempt += 1
                 kind = "rate-limit" if throttled else "server error"
-                self._backoff(attempt, f"{kind} ({resp.status_code}, code {err.code}) on {label}",
-                              level="rate" if throttled else "warn")
+                self._backoff(attempt, f"{kind} ({resp.status_code}, code {err.code}) on {label}{usage}",
+                              level="rate" if throttled else "warn",
+                              minimum=60.0 if err.is_app_throttle else 0.0, limit=limit)
                 continue
-            self.log("error", f"{resp.status_code} {label}: {err} (code {err.code})")
+            self.log("rate" if err.is_app_throttle else "error",
+                     f"{resp.status_code} {label}: {err} (code {err.code}){usage}")
             raise err
 
-    def _backoff(self, attempt: int, why: str, level: str = "warn") -> None:
-        secs = min(60.0, 2.0 ** attempt) + random.uniform(0, 1)
-        self.log(level, f"{why} · retry {attempt}/{self.max_retries} in {secs:.1f}s")
+    @staticmethod
+    def _usage(resp) -> str:
+        """Meta's own usage counters, shown in the log so limits can be seen coming."""
+        headers = getattr(resp, "headers", None) or {}
+        parts = []
+        for h in ("x-app-usage", "x-business-use-case-usage", "x-ad-account-usage"):
+            v = headers.get(h)
+            if v:
+                parts.append(f"{h}={v[:160]}")
+        return (" · " + " · ".join(parts)) if parts else ""
+
+    def _backoff(self, attempt: int, why: str, level: str = "warn", minimum: float = 0.0,
+                 limit: int | None = None) -> None:
+        secs = max(minimum, min(60.0, 2.0 ** attempt)) + random.uniform(0, 1)
+        self.log(level, f"{why} · retry {attempt}/{limit or self.max_retries} in {secs:.1f}s")
         if self.wait(secs):
             raise Interrupted()

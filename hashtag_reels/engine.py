@@ -251,6 +251,7 @@ class Engine:
 
             self.save_bucket(hashtags, categories)
             self.store.kv_set("paused", False)
+            self.store.kv_set("auto_resume_at", None)
             self._pause.clear()
 
             if resume and resume["hashtags"] == hashtags:
@@ -275,6 +276,7 @@ class Engine:
     def pause(self) -> dict:
         with self._lock:
             self.store.kv_set("paused", True)
+            self.store.kv_set("auto_resume_at", None)   # a person's Pause is never auto-resumed
             if self.running:
                 self._pause.set()
                 self.log("info", "Pause requested: finishing the in-flight request, then stopping")
@@ -293,6 +295,7 @@ class Engine:
         hashtags, results, pos = run["hashtags"], run["results"], run["position"]
         client = self.client_factory()
         meta_quota_hit = False
+        throttled = False
         final = "done"
         try:
             while pos < len(hashtags):
@@ -304,6 +307,8 @@ class Engine:
                 res = self._do_hashtag(client, tag, run_id, meta_quota_hit)
                 if res.get("meta_quota"):
                     meta_quota_hit = True
+                if res.get("throttled"):
+                    throttled = True
                 if res["status"] == "interrupted":
                     # Paused mid-hashtag: whatever was collected is already in
                     # the bucket; resume redoes this hashtag (its id is cached
@@ -330,8 +335,18 @@ class Engine:
             self.store.update_run(run_id, **fields)
             out = self._write_output(run_id)
             self.store.update_run(run_id, output_file=str(out))
-            if final == "paused":
+            if final == "paused" and throttled:
+                # Stop calling Meta; the scheduler resumes this run by itself
+                # once the hour has passed (no new quota: these ids are cached).
+                at = time.time() + self.settings.get("throttle_pause_s", 3900)
                 self.store.kv_set("paused", True)
+                self.store.kv_set("auto_resume_at", at)
+                self.log("rate", f"Run #{run_id} paused at #{hashtags[pos]}: Meta's hourly limit. "
+                                 f"No more calls now; it resumes by itself at "
+                                 f"{datetime.fromtimestamp(at):%H:%M} (or press Run)")
+            elif final == "paused":
+                self.store.kv_set("paused", True)
+                self.store.kv_set("auto_resume_at", None)
                 self.log("info", f"Run #{run_id} paused at #{hashtags[pos]} · press Run to resume")
             else:
                 got = sum(len(r.get("reels", [])) for r in results.values())
@@ -371,8 +386,11 @@ class Engine:
                     self.store.quota_release(tag, reserved_at)
                 return {**res, "status": "interrupted", "note": "Paused before the hashtag was resolved"}
             except GraphError as e:
-                if reserved_at and (not e.reached_meta or e.is_permission):
+                if reserved_at and (not e.reached_meta or e.is_permission or e.is_app_throttle):
                     self.store.quota_release(tag, reserved_at)   # Meta never ran the search
+                if e.is_app_throttle:
+                    return {**res, "status": "interrupted", "throttled": True,
+                            "note": f"Meta's hourly limit: {e}"}
                 if e.is_hashtag_quota:
                     self.log("quota", f"#{tag}: Meta says the hashtag limit is reached: {e}")
                     return {**res, "status": "skipped_quota", "note": str(e), "meta_quota": True}
@@ -392,13 +410,16 @@ class Engine:
         limit = max(1, min(self.settings.get("page_limit", 50), MAX_PAGE_SIZE))
         res["sources"] = {}
         sources = [("top_media", client.top_media_page)]
+        skip_until = self.settings.get("skip_top_media_before")   # e.g. "2027-02-16"
+        if skip_until and datetime.now().date().isoformat() < skip_until:
+            sources = []          # top_media has no Reels yet: don't spend a call on it
         if self.settings.get("recent_fallback", True) and hasattr(client, "recent_media_page"):
             sources.append(("recent_media", client.recent_media_page))
         try:
             for source, fetch in sources:
                 if len(res["reels"]) >= REELS_PER_HASHTAG or res["status"] == "interrupted":
                     break
-                if source != "top_media":
+                if source != "top_media" and "top_media" in res["sources"]:
                     self.log("info", f"#{tag}: top_media gave {len(res['reels'])} video(s), "
                                      f"trying recent_media (same hashtag, no new quota)")
                 cap = (self.settings.get("top_media_scan", MAX_RESULTS_PER_HASHTAG)
@@ -411,10 +432,14 @@ class Engine:
         except Interrupted:
             res["status"] = "interrupted"
         except GraphError as e:
-            res["status"] = "error" if not res["reels"] else "partial"
-            res["note"] = str(e)
-            if e.is_permission:
-                res["fatal"] = True
+            if e.is_app_throttle:
+                res["status"], res["throttled"] = "interrupted", True
+                res["note"] = f"Meta's hourly limit: {e}"
+            else:
+                res["status"] = "error" if not res["reels"] else "partial"
+                res["note"] = str(e)
+                if e.is_permission:
+                    res["fatal"] = True
 
         # 3. Most likes + comments first, then save into this hashtag's bucket
         #    (dedup by reel id).
@@ -521,6 +546,12 @@ class Engine:
 
     def scheduler_tick(self, now: datetime | None = None) -> str | None:
         now = now or datetime.now()
+        at = self.store.kv_get("auto_resume_at")
+        if at and now.timestamp() >= at and not self.running and self.resumable_run():
+            self.log("info", "Meta's hourly limit should have reset: resuming the paused run")
+            self.store.kv_set("auto_resume_at", None)
+            r = self.run(None, trigger="manual")
+            return "resumed" if r["ok"] else "failed"
         cfg = self.schedule()
         today = now.date().isoformat()
         if not cfg.get("enabled") or now.strftime("%H:%M") < cfg["time"]:

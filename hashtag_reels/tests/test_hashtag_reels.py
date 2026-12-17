@@ -285,8 +285,8 @@ class Sess:
 
 def test_backoff_on_429_then_success():
     waits, logs = [], []
-    s = Sess([Resp(429, {"error": {"message": "slow", "code": 4}}),
-              Resp(400, {"error": {"message": "User request limit reached", "code": 17}}),
+    s = Sess([Resp(429, {"error": {"message": "slow"}}),
+              Resp(429, {}),
               Resp(200, {"data": [{"id": "123"}]})])
     c = GraphClient("https://g/v21.0", "TOK", "1", delay=0.5, session=s,
                     wait=lambda x: (waits.append(x), False)[1], log=lambda l, m: logs.append((l, m)))
@@ -419,3 +419,48 @@ def test_recent_media_keeps_most_liked_reels(env):
         sorted(r["id"] for r in reels) == sorted(["r100", "r99", "r101", "r98", "r102"])
     assert reels[0]["id"] == "r100" and len(calls) == 6     # read all 150 (pages of 25)
     assert store.quota_used() == 1
+
+
+def test_meta_hourly_limit_pauses_and_auto_resumes(env):
+    eng, store, h = env
+    c = h["c"]
+    state = {"blocked": True}
+    orig = c.top_media_page
+
+    def page(hid, limit, after=None):
+        if hid == "id_b" and state["blocked"]:
+            raise GraphError("(#4) Application request limit reached", status=403, code=4)
+        return orig(hid, limit, after)
+    c.top_media_page = page
+    eng.run(["a", "b", "c"]); wait_done(eng)
+    run = store.latest_run()
+    assert run["status"] == "paused" and run["position"] == 1 and eng.status() == "Paused"
+    at = store.kv_get("auto_resume_at")
+    assert at and at > time.time() + 3000
+    assert eng.scheduler_tick(datetime.fromtimestamp(at - 10)) is None      # too early
+    state["blocked"] = False
+    assert eng.scheduler_tick(datetime.fromtimestamp(at + 1)) == "resumed"
+    wait_done(eng)
+    run = store.latest_run()
+    assert run["status"] == "done" and set(run["results"]) == {"a", "b", "c"}
+    assert c.searches == ["a", "b", "c"]             # b not searched twice
+
+
+def test_throttle_gets_one_slow_retry_only():
+    waits = []
+    s = Sess([Resp(403, {"error": {"message": "(#4) Application request limit reached", "code": 4}}),
+              Resp(403, {"error": {"message": "(#4) Application request limit reached", "code": 4}})])
+    c = GraphClient("https://g", "T", "1", delay=0, session=s, wait=lambda x: (waits.append(x), False)[1])
+    with pytest.raises(GraphError) as ei:
+        c.hashtag_search("coffee")
+    assert ei.value.is_app_throttle and len(s.calls) == 2 and waits[0] >= 60
+
+
+def test_top_media_skipped_before_reels_date(env):
+    eng, store, h = env
+    eng.settings["skip_top_media_before"] = "2999-01-01"
+    c = h["c"]
+    c.recent_media_page = lambda hid, limit, after=None: {"data": media(20, video_every=1, prefix="r"), "paging": {}}
+    eng.run(["coffee"]); wait_done(eng)
+    assert c.page_calls == []                          # no top_media call at all
+    assert len(store.latest_run()["results"]["coffee"]["reels"]) == 5
