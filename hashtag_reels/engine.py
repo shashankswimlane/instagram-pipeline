@@ -144,6 +144,7 @@ class Engine:
         self._scheduler: threading.Thread | None = None
         self.current_hashtag: str | None = None
         self.client_factory = client_factory or self._default_client
+        self.on_reels_saved = lambda: None   # app wires the 8010 hand-off here
         self._recover()
 
     # ---------- logging ----------
@@ -384,29 +385,24 @@ class Engine:
         res["hashtag_id"] = hashtag_id
 
         # 2. Page through top_media until 5 VIDEO items (or the 200 cap).
-        limit = max(1, min(self.settings.get("page_limit", 25), MAX_PAGE_SIZE))
-        after = None
+        #    Meta's top_media leaves Reels out until 16 Feb 2027, so when it
+        #    has fewer than 5 videos the same hashtag id is also paged through
+        #    recent_media (last 24 h). That edge counts against the same
+        #    hashtag, which is already in the window, so it uses no new slot.
+        limit = max(1, min(self.settings.get("page_limit", 50), MAX_PAGE_SIZE))
+        res["sources"] = {}
+        sources = [("top_media", client.top_media_page)]
+        if self.settings.get("recent_fallback", True) and hasattr(client, "recent_media_page"):
+            sources.append(("recent_media", client.recent_media_page))
         try:
-            while len(res["reels"]) < REELS_PER_HASHTAG and res["scanned"] < MAX_RESULTS_PER_HASHTAG:
-                if self._pause.is_set():
-                    res["status"] = "interrupted"
+            for source, fetch in sources:
+                if len(res["reels"]) >= REELS_PER_HASHTAG or res["status"] == "interrupted":
                     break
-                page = client.top_media_page(hashtag_id, min(limit, MAX_RESULTS_PER_HASHTAG - res["scanned"]),
-                                             after)
-                items = page.get("data") or []
-                res["pages"] += 1
-                res["scanned"] += len(items)
-                for item in items:
-                    if item.get("media_type") == "VIDEO":
-                        res["reels"].append({k: item.get(k) for k in (
-                            "id", "permalink", "caption", "timestamp", "like_count", "comments_count",
-                            "media_url", "media_type")})
-                        if len(res["reels"]) >= REELS_PER_HASHTAG:
-                            break
-                paging = page.get("paging") or {}
-                after = (paging.get("cursors") or {}).get("after") if paging.get("next") else None
-                if not items or not after:
-                    break
+                if source != "top_media":
+                    self.log("info", f"#{tag}: top_media gave {len(res['reels'])} video(s), "
+                                     f"trying recent_media (same hashtag, no new quota)")
+                found = self._page_videos(fetch, hashtag_id, limit, source, res)
+                res["sources"][source] = found
         except Interrupted:
             res["status"] = "interrupted"
         except GraphError as e:
@@ -419,12 +415,43 @@ class Engine:
         if res["reels"]:
             added, updated = self.store.save_reels(tag, res["reels"], run_id)
             res["added"], res["updated"] = added, updated
+            self.on_reels_saved()
             self.log("ok", f"#{tag}: {len(res['reels'])} Reel(s) from {res['scanned']} item(s) / "
                            f"{res['pages']} page(s) · bucket +{added} new, {updated} refreshed")
         elif res["status"] == "ok":
-            res["note"] = f"No VIDEO items in the first {res['scanned']} top media"
+            res["note"] = f"No VIDEO items in the {res['scanned']} top/recent media checked"
             self.log("warn", f"#{tag}: {res['note']}")
         return res
+
+    def _page_videos(self, fetch, hashtag_id: str, limit: int, source: str, res: dict) -> int:
+        """Page one edge until 5 VIDEO items in total or 200 items from this edge."""
+        after, scanned, found = None, 0, 0
+        seen = {r["id"] for r in res["reels"]}
+        while len(res["reels"]) < REELS_PER_HASHTAG and scanned < MAX_RESULTS_PER_HASHTAG:
+            if self._pause.is_set():
+                res["status"] = "interrupted"
+                break
+            page = fetch(hashtag_id, min(limit, MAX_RESULTS_PER_HASHTAG - scanned), after)
+            items = page.get("data") or []
+            res["pages"] += 1
+            res["scanned"] += len(items)
+            scanned += len(items)
+            for item in items:
+                if item.get("media_type") == "VIDEO" and item.get("id") not in seen:
+                    reel = {k: item.get(k) for k in (
+                        "id", "permalink", "caption", "timestamp", "like_count", "comments_count",
+                        "media_url", "media_type")}
+                    reel["source"] = source
+                    res["reels"].append(reel)
+                    seen.add(item.get("id"))
+                    found += 1
+                    if len(res["reels"]) >= REELS_PER_HASHTAG:
+                        break
+            paging = page.get("paging") or {}
+            after = (paging.get("cursors") or {}).get("after") if paging.get("next") else None
+            if not items or not after:
+                break
+        return found
 
     # ---------- files ----------
     def _write_output(self, run_id: int) -> Path:

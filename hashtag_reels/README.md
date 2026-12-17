@@ -186,3 +186,47 @@ anytime.
 They cover parsing, the 5-Reel/VIDEO filter, pagination and the 200 cap,
 dedup, persistence across restart, the 30-hashtag refusal and skip, window
 expiry, pause/resume without re-using quota, the scheduler and backoff.
+
+## Why recent_media too (Reels and top_media)
+
+Meta's `top_media` edge does not include Reels until **16 Feb 2027** (see the
+IG Hashtag Top Media reference), so on today's API it returns photos and
+non-Reel videos only; live runs on #sareelove and #recipe found 0 VIDEO items
+in 200 results. When `top_media` gives fewer than 5 VIDEO items, the tool also
+pages the official `/<hashtag_id>/recent_media` edge (media from the last 24
+hours) with the same fields and the same 5-item stop. That edge belongs to the
+same hashtag, which is already in its 7-day window, so it uses no new quota
+slot. Each saved Reel records `source` = `top_media` or `recent_media`; the UI
+labels them "top" / "recent (24 h)". Turn it off with `HR_RECENT_FALLBACK=0`.
+
+## Hand-off to the 8010 pipeline (and 8000 shot detailing)
+
+Every Reel saved into a bucket is followed through the existing pipeline by
+`pipeline_link.py` (a background thread, every 10 s and right after a save):
+
+1. **Download** the video from Meta's `media_url` straight away (it is a signed
+   URL that expires) into `data/videos/<shortcode>.mp4`. No scraping and no
+   yt-dlp. If Meta gives no `media_url` (downloads turned off by the owner or
+   copyrighted audio), the Reel is marked *No video from Meta* and not sent.
+2. **Send** it to 8010 with `POST /reels/enqueue` (local only):
+   `{shortcode, url: permalink, bucket: hashtag, category, video_path}`. 8010
+   copies the file to its `downloads/` folder and queues it **after any DM
+   reels**. A Reel found under two hashtags is queued once and remembers both
+   buckets (`reels.buckets`, comma-separated) and the catalog category.
+3. **Follow** it with `GET /hashtag-reels` on 8010 until 8000's shot analysis
+   finishes.
+
+Until then the Reel is shown only on 8020, with a badge: *Saved, downloading /
+In 8010 queue / Shot detailing on 8000 / Done · in 8010* (or the failure
+reason). 8010's `GET /reels` (and so the 8000 page, which reads it) hides
+hashtag Reels until their status is `done`; then they appear there with
+`source: "hashtag"`, `buckets` and `category`. Set `HR_SEND_TO_PIPELINE=0` to
+keep Reels on 8020 only.
+
+## Meta's app rate limit
+
+Besides the 30-hashtag quota, Meta throttles the app per hour (error `#4
+Application request limit reached`). The client backs off and retries 5 times,
+then records the hashtag as an error; run it again later (it is already in
+the window, so no quota is used). Pages are 50 items by default to keep the
+request count low.

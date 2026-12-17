@@ -77,6 +77,14 @@ class GraphClient:
         return self._get(f"/{hashtag_id}/top_media", params,
                          label=f"top_media id={hashtag_id} limit={limit}" + (" (next page)" if after else ""))
 
+    def recent_media_page(self, hashtag_id: str, limit: int, after: str | None = None) -> dict:
+        """Official recent_media edge: media tagged in the last 24 hours."""
+        params = {"user_id": self.ig_user_id, "fields": TOP_MEDIA_FIELDS, "limit": limit}
+        if after:
+            params["after"] = after
+        return self._get(f"/{hashtag_id}/recent_media", params,
+                         label=f"recent_media id={hashtag_id} limit={limit}" + (" (next page)" if after else ""))
+
     # ---------- plumbing ----------
     def _get(self, path: str, params: dict, label: str) -> dict:
         attempt = 0

@@ -308,3 +308,81 @@ def test_token_redacted_in_logs(env):
     eng, _, _ = env
     eng.log("req", "GET x?access_token=TESTTOKEN")
     assert "TESTTOKEN" not in eng.logs_since(0)[-1]["msg"]
+
+
+# ---------------- recent_media fallback + 8010 hand-off ----------------
+def test_recent_media_fallback_fills_to_five_without_new_quota(env):
+    eng, store, h = env
+    c = h["c"]
+    c.pages = {"id_coffee": media(60, video_every=10**9 + 1, prefix="t")[1:]}   # top: no videos
+    recent_calls = []
+
+    def recent(hid, limit, after=None):
+        recent_calls.append(hid)
+        c.request_count += 1
+        return {"data": media(30, video_every=2, prefix="r"), "paging": {}}
+    c.recent_media_page = recent
+    eng.run(["coffee"]); wait_done(eng)
+    res = store.latest_run()["results"]["coffee"]
+    assert len(res["reels"]) == 5 and all(r["source"] == "recent_media" for r in res["reels"])
+    assert recent_calls == ["id_coffee"] and c.searches == ["coffee"] and store.quota_used() == 1
+    assert res["sources"] == {"top_media": 0, "recent_media": 5}
+
+
+class CtxResp(Resp):
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def raise_for_status(self):
+        pass
+
+    def iter_content(self, n):
+        return [b"video-bytes"]
+
+
+class FakeHTTP:
+    def __init__(self):
+        self.posts, self.pipe = [], []
+
+    def get(self, url, stream=False, timeout=None):
+        return CtxResp(200, self.pipe if url.endswith("/hashtag-reels") else {})
+
+    def post(self, url, json=None, timeout=None):
+        self.posts.append(json)
+        return CtxResp(200, {"ok": True})
+
+
+def test_pipeline_link_download_enqueue_and_done(env, tmp_path):
+    from pipeline_link import PipelineLink
+    eng, store, h = env
+    eng.run(["coffee"]); wait_done(eng)
+    http = FakeHTTP()
+    link = PipelineLink(store, {"pipeline_url": "http://p", "send_to_pipeline": True}, tmp_path,
+                        eng.log, categories=lambda: {"coffee": "Food & Beverage"}, http=http)
+    link.tick()
+    rows = store.buckets()["coffee"]
+    assert all(r["pipeline_status"] == "queued" for r in rows)
+    assert len(http.posts) == 5 and http.posts[0]["bucket"] == "coffee"
+    assert http.posts[0]["category"] == "Food & Beverage"
+    assert http.posts[0]["url"].startswith("https://www.instagram.com/reel/")
+    assert Path(http.posts[0]["video_path"]).read_bytes() == b"video-bytes"
+    sc = rows[0]["shortcode"]
+    http.pipe = [{"shortcode": sc, "status": "done", "frames": 7, "message": "ok"}]
+    link.tick()
+    done = [r for r in store.buckets()["coffee"] if r["shortcode"] == sc][0]
+    assert done["pipeline_status"] == "done" and "7 shots" in done["pipeline_note"]
+    assert len(http.posts) == 5          # nothing re-sent
+
+
+def test_no_media_url_is_not_sent(env, tmp_path):
+    from pipeline_link import PipelineLink
+    eng, store, h = env
+    store.save_reels("coffee", [{"id": "1", "permalink": "https://www.instagram.com/reel/ABCDEF1/",
+                                 "media_type": "VIDEO", "media_url": None}], None)
+    http = FakeHTTP()
+    link = PipelineLink(store, {"pipeline_url": "http://p"}, tmp_path, eng.log, http=http)
+    link.tick()
+    assert store.buckets()["coffee"][0]["pipeline_status"] == "no_media" and http.posts == []

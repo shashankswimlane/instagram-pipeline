@@ -9,11 +9,15 @@ from fastapi.responses import FileResponse, JSONResponse
 import config
 from engine import Engine, parse_bucket_document
 from graph import GraphClient, GraphError
+from pipeline_link import PipelineLink
 from store import Store
 
 settings = config.load_settings()
 store = Store(config.DATA_DIR / "hashtag_reels.db")
 engine = Engine(store, settings, config.DATA_DIR)
+link = PipelineLink(store, settings, config.DATA_DIR, engine.log,
+                    categories=lambda: store.kv_get("bucket_categories", {}) or {})
+engine.on_reels_saved = link.wake
 SAMPLE_BUCKET = config.HERE / "bucket.json"
 
 
@@ -39,8 +43,10 @@ def _seed_sample_bucket() -> None:
 async def lifespan(_app):
     _seed_sample_bucket()
     engine.start_scheduler()
+    link.start()
     engine.log("info", f"Server up on port {settings['port']} · Graph base {settings['graph_base']}")
     yield
+    link.stop()
     engine.shutdown()
 
 
@@ -68,6 +74,7 @@ def state(after: int = 0):
         "last_scheduled_date": store.kv_get("last_scheduled_date"),
         "run": run,
         "configured": bool(settings["access_token"] and settings["ig_user_id"]),
+        "pipeline": {"url": link.base, "enabled": link.enabled, "reachable": link.reachable},
         "logs": engine.logs_since(after),
     }
 

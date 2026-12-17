@@ -3,6 +3,7 @@ Reels, run history and job/scheduler state. Everything survives restarts."""
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import threading
 import time
@@ -53,6 +54,14 @@ CREATE TABLE IF NOT EXISTS kv (
 """
 
 
+SHORTCODE_RE = re.compile(r"instagram\.com/(?:[\w.]+/)?(?:reel|reels|p|tv)/([A-Za-z0-9_-]+)")
+
+
+def shortcode_from_permalink(url: str | None) -> str | None:
+    m = SHORTCODE_RE.search(url or "")
+    return m.group(1) if m else None
+
+
 class Store:
     def __init__(self, db_path: Path):
         db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -62,6 +71,13 @@ class Store:
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA journal_mode=WAL")
         self._db.executescript(SCHEMA)
+        # Hand-off to the 8010 pipeline (added later; old DBs get the columns here).
+        for col in ("source TEXT", "shortcode TEXT", "pipeline_status TEXT", "pipeline_note TEXT",
+                    "video_path TEXT", "pipeline_updated_at REAL"):
+            try:
+                self._db.execute(f"ALTER TABLE bucket_reels ADD COLUMN {col}")
+            except sqlite3.OperationalError:
+                pass
         self._db.commit()
 
     # ---------- generic key/value ----------
@@ -166,25 +182,50 @@ class Store:
                 if exists:
                     self._db.execute(
                         "UPDATE bucket_reels SET permalink=?, caption=?, timestamp=?, like_count=?, "
-                        "comments_count=?, media_url=?, media_type=?, last_seen_at=?, last_run_id=? "
+                        "comments_count=?, media_url=?, media_type=?, last_seen_at=?, last_run_id=?, "
+                        "source=COALESCE(source, ?), shortcode=COALESCE(shortcode, ?), "
+                        "pipeline_status=CASE WHEN pipeline_status IS NULL OR pipeline_status='download_failed' "
+                        "THEN 'pending' ELSE pipeline_status END "
                         "WHERE hashtag=? AND reel_id=?",
                         (r.get("permalink"), r.get("caption"), r.get("timestamp"), r.get("like_count"),
-                         r.get("comments_count"), r.get("media_url"), r.get("media_type"), now, run_id,
-                         hashtag, r["id"]),
+                         r.get("comments_count"), r.get("media_url"), r.get("media_type"), now, run_id, r.get("source"),
+                         shortcode_from_permalink(r.get("permalink")), hashtag, r["id"]),
                     )
                     updated += 1
                 else:
                     self._db.execute(
                         "INSERT INTO bucket_reels(hashtag, reel_id, permalink, caption, timestamp, like_count, "
-                        "comments_count, media_url, media_type, first_saved_at, last_seen_at, last_run_id) "
-                        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                        "comments_count, media_url, media_type, first_saved_at, last_seen_at, last_run_id, source, "
+                        "shortcode, pipeline_status) "
+                        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                         (hashtag, r["id"], r.get("permalink"), r.get("caption"), r.get("timestamp"),
                          r.get("like_count"), r.get("comments_count"), r.get("media_url"),
-                         r.get("media_type"), now, now, run_id),
+                         r.get("media_type"), now, now, run_id, r.get("source"),
+                         shortcode_from_permalink(r.get("permalink")), "pending"),
                     )
                     added += 1
             self._db.commit()
         return added, updated
+
+    # ---------- 8010 pipeline hand-off ----------
+    def pipeline_rows(self, statuses: tuple[str, ...] | None = None) -> list[dict]:
+        """One row per distinct shortcode (a reel can sit in two buckets)."""
+        q = "SELECT * FROM bucket_reels WHERE shortcode IS NOT NULL"
+        args: tuple = ()
+        if statuses:
+            q += f" AND COALESCE(pipeline_status,'pending') IN ({','.join('?' * len(statuses))})"
+            args = statuses
+        with self._lock:
+            rows = self._db.execute(q + " ORDER BY first_saved_at", args).fetchall()
+        return [dict(r) for r in rows]
+
+    def set_pipeline(self, shortcode: str, status: str, note: str = "", video_path: str | None = None) -> None:
+        with self._lock:
+            self._db.execute(
+                "UPDATE bucket_reels SET pipeline_status=?, pipeline_note=?, pipeline_updated_at=?, "
+                "video_path=COALESCE(?, video_path) WHERE shortcode=?",
+                (status, note[:500], time.time(), video_path, shortcode))
+            self._db.commit()
 
     def buckets(self) -> dict[str, list[dict]]:
         with self._lock:
