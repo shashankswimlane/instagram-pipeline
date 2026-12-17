@@ -6,6 +6,11 @@ A DM reaches this pipeline only if all of these hold:
      (a quick tunnel gets a NEW address every time it restarts),
   3. Meta accepts our app's API calls (the app is not blocked or restricted).
 
+Tunnel: if ngrok is installed and signed in (`ngrok config add-authtoken ...`), the free
+ngrok dev domain is used. It keeps the SAME address across restarts, so Meta never has to be
+re-pointed. Otherwise the Cloudflare quick tunnel is used (new address on every restart).
+Force one with TUNNEL=ngrok or TUNNEL=cloudflared in .env.
+
 A watchdog thread checks this every minute. It restarts a dead tunnel, re-points
 Meta's webhook when the address changed, and records what is wrong so the UI can
 show it instead of reels silently never arriving.
@@ -15,6 +20,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import shutil
 import subprocess
 import threading
 import time
@@ -29,10 +35,18 @@ BASE = Path(__file__).parent
 STATE_PATH = BASE / "data" / "delivery.json"
 CLOUDFLARED = BASE / "tools" / "cloudflared.exe"
 METRICS = "127.0.0.1:20241"
+NGROK_API = "http://127.0.0.1:4040/api/tunnels"
 LOCAL_URL = "http://127.0.0.1:8010"
 GRAPH = "https://graph.facebook.com/v21.0"
 CALLBACK_PATH = "/webhook/instagram"
 CHECK_EVERY_S = 60
+# The tunnel is checked every minute (local, free). Meta's webhook settings are
+# read only when the tunnel address changes, after a problem, on "Check now", or
+# every META_CHECK_EVERY_S. Reading them every minute cost ~60 Graph calls an hour
+# against the app's small hourly limit, which the hashtag tool (8020) shares.
+META_CHECK_EVERY_S = int(os.getenv("META_CHECK_EVERY_S", "1800"))
+_meta_cache = {"at": 0.0, "host": None, "sub": None, "err": None}
+_force_meta = threading.Event()
 
 _lock = threading.Lock()
 _state: dict = {}
@@ -74,12 +88,98 @@ def status() -> dict:
 
 
 def check_now() -> None:
+    _force_meta.set()
     _wake.set()
 
 
+def _meta_subscription_cached(host: str | None) -> tuple[dict | None, str | None]:
+    """Meta's webhook subscription, re-read only when it can have changed."""
+    c = _meta_cache
+    fresh = (time.time() - c["at"] < META_CHECK_EVERY_S and c["host"] == host
+             and c["err"] is None and c["sub"] is not None and not _force_meta.is_set())
+    if fresh:
+        return c["sub"], None
+    _force_meta.clear()
+    sub, err = _meta_subscription()
+    c.update(at=time.time(), host=host, sub=sub, err=err)
+    return sub, err
+
+
 # ------------------------------------------------------------------ tunnel
+def _ngrok_exe() -> str | None:
+    local = BASE / "tools" / "ngrok.exe"
+    if local.exists():
+        return str(local)
+    found = shutil.which("ngrok")
+    if found:
+        return found
+    # installed by winget after this process started (PATH not refreshed yet)
+    winget = Path(os.getenv("LOCALAPPDATA", "")) / "Microsoft" / "WinGet" / "Packages"
+    hits = sorted(winget.glob("Ngrok.Ngrok_*/ngrok.exe")) if winget.is_dir() else []
+    return str(hits[0]) if hits else None
+
+
+def _ngrok_signed_in() -> bool:
+    """True if `ngrok config add-authtoken` was run (we only check the line exists, never read the token)."""
+    if os.getenv("NGROK_AUTHTOKEN"):
+        return True
+    for cfg in (Path(os.getenv("LOCALAPPDATA", "")) / "ngrok" / "ngrok.yml",
+                Path.home() / "AppData" / "Local" / "ngrok" / "ngrok.yml",
+                Path.home() / ".config" / "ngrok" / "ngrok.yml"):
+        try:
+            if any(line.strip().startswith("authtoken:") for line in cfg.read_text(encoding="utf-8").splitlines()):
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def provider() -> str:
+    choice = os.getenv("TUNNEL", "auto").strip().lower()
+    if choice in ("ngrok", "cloudflared"):
+        return choice
+    return "ngrok" if _ngrok_exe() and _ngrok_signed_in() else "cloudflared"
+
+
+def _ngrok_info() -> tuple[str | None, bool]:
+    try:
+        for t in requests.get(NGROK_API, timeout=4).json().get("tunnels", []):
+            url = t.get("public_url", "")
+            if url.startswith("https://") and str((t.get("config") or {}).get("addr", "")).endswith("8010"):
+                return url[len("https://"):].rstrip("/"), True
+    except Exception:
+        pass
+    return None, False
+
+
+def _restart_ngrok() -> str | None:
+    exe = _ngrok_exe()
+    if not exe:
+        log.error("ngrok not found")
+        return None
+    log.warning("Restarting the ngrok tunnel")
+    subprocess.run(["taskkill", "/F", "/IM", "ngrok.exe"], capture_output=True)
+    time.sleep(1)
+    logf = open(BASE / "ngrok.log", "ab")
+    flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    cmd = [exe, "http", "8010", "--log", "stdout"]
+    if os.getenv("NGROK_DOMAIN"):
+        cmd.insert(3, f"--url=https://{os.getenv('NGROK_DOMAIN')}")
+    subprocess.Popen(cmd, stdout=logf, stderr=logf, stdin=subprocess.DEVNULL, creationflags=flags, close_fds=True)
+    for _ in range(30):
+        time.sleep(2)
+        host, ready = _ngrok_info()
+        if host and ready:
+            with _lock:
+                _state["tunnel_restarted_at"] = _now()
+            return host
+    return None
+
+
 def _tunnel_info() -> tuple[str | None, bool]:
-    """(hostname, ready) from cloudflared's metrics server; (None, False) if it is not running."""
+    """(hostname, ready) of the active tunnel; (None, False) if it is not running."""
+    if provider() == "ngrok":
+        return _ngrok_info()
     try:
         ready = requests.get(f"http://{METRICS}/ready", timeout=4).status_code == 200
         host = requests.get(f"http://{METRICS}/quicktunnel", timeout=4).json().get("hostname") or None
@@ -97,6 +197,10 @@ def _public_ok(host: str) -> bool:
 
 
 def _restart_tunnel() -> str | None:
+    if provider() == "ngrok":
+        # the quick tunnel is no longer needed once ngrok holds the fixed address
+        subprocess.run(["taskkill", "/F", "/IM", "cloudflared.exe"], capture_output=True)
+        return _restart_ngrok()
     if not CLOUDFLARED.exists():
         log.error("cloudflared not found at %s", CLOUDFLARED)
         return None
@@ -195,7 +299,7 @@ def run_check() -> dict:
             public = _public_ok(host)
 
     expected = f"https://{host}{CALLBACK_PATH}" if host else None
-    sub, meta_err = _meta_subscription()
+    sub, meta_err = _meta_subscription_cached(host)
     callback = (sub or {}).get("callback_url")
     if expected and public and sub is not None and callback != expected:
         err = _meta_point_to(host)
@@ -205,13 +309,14 @@ def run_check() -> dict:
             log.info("Meta webhook re-pointed to %s", expected)
             with _lock:
                 _state["webhook_repointed_at"] = _now()
-            sub, meta_err = _meta_subscription()
+            _force_meta.set()
+            sub, meta_err = _meta_subscription_cached(host)
             callback = (sub or {}).get("callback_url")
 
     fields = [f.get("name") for f in (sub or {}).get("fields", [])]
     problems = []
     if not host or not ready:
-        problems.append("The Cloudflare tunnel is not running.")
+        problems.append(f"The {provider()} tunnel is not running.")
     elif not public:
         problems.append("The tunnel is running but not reachable from the internet yet.")
     if meta_err:
@@ -232,6 +337,8 @@ def run_check() -> dict:
     with _lock:
         _state.update({
             "checked_at": _now(),
+            "tunnel_provider": provider(),
+            "tunnel_fixed_address": provider() == "ngrok",
             "tunnel_host": host,
             "tunnel_ready": bool(host and ready),
             "public_ok": public,

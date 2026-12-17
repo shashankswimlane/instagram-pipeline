@@ -11,6 +11,7 @@ from typing import Callable
 import cv2
 import numpy as np
 from groq import Groq
+from .groq_keys import make_client
 
 from .audio import analyze_audio, transcript_between
 from .config import Settings
@@ -18,6 +19,8 @@ from .errors import RateLimitExhausted
 from .llm import GroqLLM, build_synthesis_payload, shot_payload
 from .models import (
     AudioInfo,
+    CameraMotion,
+    VisualStats,
     Progress,
     Shot,
     ShotAnalysisResult,
@@ -67,7 +70,7 @@ class ShotAnalysisPipeline:
         self._quota_exhausted = False
         self._frames_per_shot = settings.frames_per_shot
         self._url_prefix = keyframes_url_prefix.rstrip("/")
-        self._client = Groq(api_key=settings.groq_api_key)
+        self._client = make_client(settings.groq_api_key)
         self._llm = llm or GroqLLM(self._client, settings)
         self._ocr = TextReader(settings.ocr_languages)
         self._detector = detector or build_detector(settings.cut_threshold, settings.min_shot_seconds)
@@ -119,7 +122,79 @@ class ShotAnalysisPipeline:
         cleaned, persistent = consolidate_text([r.measurements.on_screen_text for r in reports])
         for report, texts in zip(reports, cleaned):
             report.measurements.on_screen_text = texts
+        return self._finish(info, audio, reports, persistent, warnings, emit, t0)
 
+    def resume(
+        self,
+        video_path: Path,
+        previous: dict,
+        on_progress: Callable[[Progress], None] | None = None,
+    ) -> ShotAnalysisResult:
+        """Continue an interrupted analysis: keep every shot that already has a description
+        (and all measurements), describe only the missing shots, then write the final prompt.
+        Uses one LLM call per missing shot instead of re-running the whole reel."""
+        t0 = time.perf_counter()
+        emit = on_progress or (lambda _p: None)
+        info = _video_info(previous["video"])
+        audio = _audio_info(previous.get("audio") or {})
+        reports = [_report_from_dict(d) for d in previous["shots"]]
+        persistent = list(previous.get("persistent_text") or [])
+        todo = {id(r) for r in reports if not _described(r.description)}
+        logger.info("Resume %s: %d of %d shot(s) need a description", video_path.name, len(todo), len(reports))
+
+        warnings: list[str] = []
+        self._quota_exhausted = False
+        # Show everything that is already done straight away, then fill in only the gaps.
+        kept = len(reports) - len(todo)
+        done = 0
+        for report in reports:
+            if id(report) not in todo:
+                done += 1
+                emit(Progress("shots", f"Kept {kept} described shot(s) from the earlier run", done, len(reports), asdict(report)))
+        for report in reports:
+            if id(report) in todo:
+                emit(Progress("shots", f"Resuming: describing shot {report.shot.index} of {len(reports)} "
+                                       f"({kept} already done)…", done, len(reports)))
+                self._describe_existing(video_path, report, info, audio, warnings)
+                done += 1
+                emit(Progress("shots", f"Finished shot {report.shot.index} of {len(reports)}", done, len(reports), asdict(report)))
+        return self._finish(info, audio, reports, persistent, warnings, emit, t0)
+
+    def _describe_existing(self, path: Path, report: ShotReport, info: VideoInfo, audio: AudioInfo,
+                           warnings: list[str]) -> None:
+        if self._quota_exhausted:
+            report.error = "Skipped: LLM quota exhausted."
+            return
+        frames: list[np.ndarray] = []
+        for url in report.keyframe_urls:  # the keyframes saved by the first run
+            img = cv2.imread(str(self._keyframes_dir / Path(url).name))
+            if img is not None:
+                frames.append(img)
+        if not frames and path.is_file():  # fall back to reading them from the video again
+            idx = [int(round(t * info.fps)) for t in report.measurements.frame_times_s] or \
+                pick_keyframe_indices(report.shot, self._frames_per_shot)
+            frames = list(read_frames_at(path, idx).values())
+        if not frames:
+            report.error = "Could not read the keyframes of this shot."
+            return
+        dim = int(self._s.frame_max_dim * min(1.0, (3 / max(len(frames), 1)) ** 0.5))
+        b64 = [encode_jpeg_b64(f, dim, self._s.jpeg_quality) for f in frames]
+        try:
+            report.description = self._llm.describe_shot(
+                report.shot, b64, report.measurements.frame_times_s, report.measurements,
+                transcript_between(audio, report.shot.start_s, report.shot.end_s), info)
+            report.error = None
+        except RateLimitExhausted as exc:
+            self._quota_exhausted = True
+            warnings.append(str(exc))
+            report.error = str(exc)
+        except Exception as exc:  # keep going; the shot stays pending
+            logger.error("Shot %d description failed: %s", report.shot.index, exc)
+            report.error = str(exc)
+        time.sleep(self._s.request_pause_s)
+
+    def _finish(self, info: VideoInfo, audio: AudioInfo, reports: list[ShotReport], persistent: list[str],
+                warnings: list[str], emit: Callable[[Progress], None], t0: float) -> ShotAnalysisResult:
         self._attach_structured_prompts(reports, info, audio, persistent)
 
         prompt = ""
@@ -246,3 +321,47 @@ class ShotAnalysisPipeline:
             keyframe_urls=[],
             error=message,
         )
+
+
+# ------------------------------------------------------------------ resume helpers
+def _described(description: dict) -> bool:
+    return bool(description) and bool(description.get("summary") or description.get("video_prompt"))
+
+
+def _pick(cls, data: dict):
+    from dataclasses import fields
+    names = {f.name for f in fields(cls)}
+    return cls(**{k: v for k, v in (data or {}).items() if k in names})
+
+
+def _video_info(d: dict) -> VideoInfo:
+    return _pick(VideoInfo, d)
+
+
+def _audio_info(d: dict) -> AudioInfo:
+    return _pick(AudioInfo, d)
+
+
+def _report_from_dict(d: dict) -> ShotReport:
+    m = d.get("measurements") or {}
+    measurements = ShotMeasurements(
+        motion=_pick(CameraMotion, m.get("motion") or {"label": "unknown"}),
+        visual=_pick(VisualStats, m.get("visual") or {}),
+        on_screen_text=list(m.get("on_screen_text") or []),
+        frame_times_s=list(m.get("frame_times_s") or []),
+        text_overlays=list(m.get("text_overlays") or []),
+    )
+    description = dict(d.get("description") or {})
+    description.pop("structured_prompt", None)  # rebuilt for every shot at the end
+    description.pop("model_prompts", None)
+    return ShotReport(shot=_pick(Shot, d["shot"]), measurements=measurements, description=description,
+                      keyframe_urls=list(d.get("keyframe_urls") or []), error=d.get("error"))
+
+
+def completeness(result: dict) -> dict:
+    """How finished an analysis is: described shots, total shots, whether the final prompt exists."""
+    shots = (result or {}).get("shots") or []
+    described = sum(1 for s in shots if _described(s.get("description") or {}))
+    prompt = bool((result or {}).get("recreation_prompt"))
+    return {"described": described, "shots": len(shots), "prompt": prompt,
+            "pending": bool(shots) and (described < len(shots) or not prompt)}

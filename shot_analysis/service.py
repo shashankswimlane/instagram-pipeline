@@ -49,6 +49,7 @@ class Job:
     paused: bool = False  # True while the job is held at a step boundary
     cancelled: bool = False  # set by AnalysisService.cancel(); the job stops at its next step
     paused_at: Optional[float] = None
+    mode: str = "full"  # full | resume (describe only missing shots) | restart (from scratch)
     _shot_done_at: list[float] = field(default_factory=list, repr=False)
 
     def hold(self) -> None:
@@ -67,7 +68,12 @@ class Job:
             logger.info("Job %s: [%s] %s (%d/%d, %.0fs elapsed)", self.id, p.stage, p.message, p.current, p.total, time.time() - self.started_at)
         self.stage, self.message, self.current, self.total = p.stage, p.message, p.current, p.total
         if p.shot is not None:
+            # one entry per shot number (a repeated report replaces the earlier one), in film order:
+            # a resumed job reports the kept shots first and fills the gaps afterwards
+            idx = (p.shot.get("shot") or {}).get("index")
+            self.shots = [sh for sh in self.shots if (sh.get("shot") or {}).get("index") != idx]
             self.shots.append(p.shot)
+            self.shots.sort(key=lambda sh: (sh.get("shot") or {}).get("index", 0))
             self._shot_done_at.append(time.time())
 
     def eta_seconds(self) -> Optional[int]:
@@ -95,6 +101,7 @@ class Job:
             "result": self.result,
             "error": self.error,
             "paused": self.paused,
+            "mode": self.mode,
         }
 
 
@@ -127,8 +134,25 @@ class AnalysisService:
 
     # ------------------------------------------------------------------ public
 
-    def submit(self, video_path: Path, frames_per_shot: int | None = None, force: bool = False) -> Job:
+    def submit(self, video_path: Path, frames_per_shot: int | None = None, force: bool = False,
+               mode: str = "full", previous: Optional[dict[str, Any]] = None) -> Job:
+        """mode="resume" continues an unfinished analysis (only the shots without a description
+        are sent to the LLM); mode="restart" re-analyses from scratch, ignoring any cache."""
         sha = video_sha256(video_path)
+        if mode == "full" and not force:
+            # Never throw away finished descriptions: a plain re-run of a video with an unfinished
+            # earlier result (e.g. a job lost when the app restarted) continues it instead.
+            partial = self.load_partial(sha)
+            if partial is not None and self._load_cache(sha) is None:
+                logger.info("%s has an unfinished earlier result: continuing it instead of starting over", video_path.name)
+                mode, previous = "resume", partial
+        if mode == "resume":
+            previous = previous if previous and previous.get("shots") else self.load_partial(sha)
+            if previous is None:
+                logger.info("Resume of %s: no earlier result found, restarting from scratch", video_path.name)
+                mode = "restart"
+        if mode == "restart":
+            force = True
         with self._lock:
             running = next((j for j in self._jobs.values() if j.status in ("queued", "running")), None)
             if running is not None:
@@ -136,11 +160,11 @@ class AnalysisService:
                     return running
                 raise Busy("Another analysis is already running. Wait for it to finish.")
 
-            job = Job(id=uuid.uuid4().hex[:12], video=video_path.name, sha=sha)
+            job = Job(id=uuid.uuid4().hex[:12], video=video_path.name, sha=sha, mode=mode)
             self._jobs[job.id] = job
             self._evict()
 
-            cached = None if force else self._load_cache(sha)
+            cached = None if (force or mode == "resume") else self._load_cache(sha)
             if cached is not None:
                 job.result, job.cached = cached, True
                 job.shots = cached["shots"]
@@ -153,7 +177,8 @@ class AnalysisService:
 
             logger.info("Job %s: cache %s for %s (sha %s…); starting pipeline", job.id, "BYPASSED" if force else "MISS", video_path.name, sha[:8])
             job.status = "running"
-            threading.Thread(target=self._run, args=(job, video_path, frames_per_shot), daemon=True).start()
+            threading.Thread(target=self._run, args=(job, video_path, frames_per_shot, previous if mode == "resume" else None),
+                             daemon=True).start()
             return job
 
     def get(self, job_id: str) -> Optional[Job]:
@@ -242,7 +267,8 @@ class AnalysisService:
 
     # ----------------------------------------------------------------- private
 
-    def _run(self, job: Job, video_path: Path, frames_per_shot: int | None) -> None:
+    def _run(self, job: Job, video_path: Path, frames_per_shot: int | None,
+             previous: Optional[dict[str, Any]] = None) -> None:
         try:
             pipeline = self._factory()
 
@@ -250,7 +276,10 @@ class AnalysisService:
                 job.apply(p)
                 self._wait_if_paused(job)
 
-            result = pipeline.run(video_path, frames_per_shot=frames_per_shot, on_progress=progress)
+            if previous is not None:
+                result = pipeline.resume(video_path, previous, on_progress=progress)
+            else:
+                result = pipeline.run(video_path, frames_per_shot=frames_per_shot, on_progress=progress)
             payload = result.to_dict()
             payload["video"]["aspect_ratio"] = result.video.aspect_ratio
             payload["video"]["orientation"] = result.video.orientation
@@ -310,5 +339,23 @@ class AnalysisService:
         text = json.dumps(payload, indent=2, ensure_ascii=False)
         (self._dir / f"shots_{stamp}.json").write_text(text, encoding="utf-8")
         # Only complete, warning-free results are reusable; partial ones would hide a retry.
+        # A partial one is kept separately so Resume can continue it instead of starting over.
         if payload.get("recreation_prompt") and not payload.get("warnings"):
             self._cache_path(sha).write_text(text, encoding="utf-8")
+            self._partial_path(sha).unlink(missing_ok=True)
+        else:
+            self._partial_path(sha).write_text(text, encoding="utf-8")
+
+    def _partial_path(self, sha: str) -> Path:
+        return self._dir / f"shots_partial_{sha[:16]}.json"
+
+    def save_partial(self, sha: str, result: dict[str, Any]) -> None:
+        """Remember an unfinished result (e.g. one stored by the Instagram pipeline) for Resume."""
+        self._partial_path(sha).write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+
+    def load_partial(self, sha: str) -> Optional[dict[str, Any]]:
+        try:
+            data = json.loads(self._partial_path(sha).read_text(encoding="utf-8"))
+            return data if data.get("shots") else None
+        except (OSError, ValueError):
+            return None

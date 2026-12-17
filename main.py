@@ -31,6 +31,13 @@ app.include_router(api_router)
 # Mount Static Files & Video Uploads
 app.mount("/static", NoCacheStaticFiles(directory=STATIC_DIR), name="static")
 
+@app.on_event("startup")
+def _start_catalog() -> None:
+    """Reel categorization: worker, upload submitter and the scheduled sweep."""
+    from catalog import get_catalog
+    get_catalog().start()
+
+
 @app.get("/")
 async def serve_index():
     """Serves the main application web interface."""
@@ -39,8 +46,10 @@ async def serve_index():
 @app.get("/uploads/{filename}")
 async def serve_uploaded_video(filename: str):
     """Serves uploaded MP4 video files for local player preview."""
-    file_path = UPLOADS_DIR / filename
-    if not file_path.exists():
+    # Only plain file names inside uploads/: a backslash or ".." must not reach other folders (.env).
+    root = UPLOADS_DIR.resolve()
+    file_path = (UPLOADS_DIR / filename).resolve()
+    if file_path.parent != root or not file_path.is_file():
         raise HTTPException(status_code=404, detail="Video file not found.")
     return FileResponse(file_path)
 

@@ -33,6 +33,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const dropzone = $('dropzone');
     const videoInput = $('videoInput');
     const browseBtn = $('browseBtn');
+    const headerUploadBtn = $('headerUploadBtn');
     const dropzonePrompt = $('dropzonePrompt');
     const uploadProgress = $('uploadProgress');
     const uploadStatusText = $('uploadStatusText');
@@ -63,6 +64,11 @@ document.addEventListener('DOMContentLoaded', () => {
     const timeline = $('timeline');
     const shotList = $('shotList');
     const promptBox = $('promptBox');
+    // Progress text from the server, without engine names (e.g. "with TransNetV2").
+    const plainMsg = (m) => String(m || '')
+        .replace(/Detecting shot boundaries with [^…]*…?/i, 'Finding the cuts…')
+        .replace(/\b(TransNetV2|Groq|Qwen|Whisper|EasyOCR|librosa)\b\s*/gi, '')
+        .trim();
     const reportModelTag = $('reportModelTag');
     const reportMarkdown = $('reportMarkdown');
     const copyPromptBtn = $('copyPromptBtn');
@@ -105,7 +111,19 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // ---------- 1. upload ----------
-    browseBtn.addEventListener('click', () => videoInput.click());
+    const uploading = () => !uploadProgress.classList.contains('hidden');
+    const openPicker = () => { if (!uploading()) videoInput.click(); };
+
+    // The whole dropzone opens the file picker, not just the Browse button.
+    browseBtn.addEventListener('click', (e) => { e.stopPropagation(); openPicker(); });
+    headerUploadBtn.addEventListener('click', openPicker);
+    dropzone.addEventListener('click', (e) => {
+        if (e.target.closest('button') || e.target.closest('input')) return;
+        openPicker();
+    });
+    dropzone.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openPicker(); }
+    });
     dropzone.addEventListener('dragover', (e) => { e.preventDefault(); dropzone.classList.add('dragover'); });
     dropzone.addEventListener('dragleave', () => dropzone.classList.remove('dragover'));
     dropzone.addEventListener('drop', (e) => {
@@ -117,12 +135,28 @@ document.addEventListener('DOMContentLoaded', () => {
         if (e.target.files && e.target.files.length > 0) handleSelectedFile(e.target.files[0]);
     });
 
+    // Accept a dropped video anywhere on the page. Without preventDefault the browser
+    // navigates to the local file instead of analysing it (the old, confusing behaviour).
+    const hasFiles = (e) => e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files');
+    ['dragenter', 'dragover'].forEach((ev) => document.addEventListener(ev, (e) => {
+        if (hasFiles(e)) e.preventDefault();
+    }));
+    document.addEventListener('drop', (e) => {
+        if (!hasFiles(e) || !e.dataTransfer.files || !e.dataTransfer.files.length) return;
+        if (e.defaultPrevented) return;  // already handled by the dropzone below
+        e.preventDefault();
+        handleSelectedFile(e.dataTransfer.files[0]);
+    });
+
     async function handleSelectedFile(file) {
-        if (!file.type.startsWith('video/')) {
+        const isVideo = (file.type && file.type.startsWith('video/')) || /\.(mp4|mov|avi|webm|mkv)$/i.test(file.name);
+        if (!isVideo) {
             alert('Please select a valid MP4 or video file.');
             return;
         }
+        videoInput.value = '';  // allow choosing the same file again
         leaveReel();
+        dropzone.classList.remove('hidden');  // show progress even when a preview was open
         dropzonePrompt.classList.add('hidden');
         uploadProgress.classList.remove('hidden');
         uploadStatusText.textContent = `Uploading ${file.name}...`;
@@ -315,7 +349,7 @@ document.addEventListener('DOMContentLoaded', () => {
     function friendlyWarnings(list) {
         const out = [];
         const quota = list.some((w) => /quota|rate limit|429/i.test(w));
-        if (quota) out.push('Some AI descriptions are missing because the Groq usage limit was reached. Cuts, motion, colours and on-screen text are still measured. Press <strong>🎬 Analyze Shots</strong> later to fill in the rest.');
+        if (quota) out.push('Some AI descriptions are missing because the daily AI limit was reached. Cuts, motion, colours and on-screen text are still measured. Press <strong>Resume</strong> below once the limit resets to fill in just the missing shots.');
         list.filter((w) => !/quota|rate limit|429|final prompt not generated/i.test(w)).forEach((w) => out.push(esc(w)));
         return out;
     }
@@ -344,7 +378,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (job.paused) {
             setHeroState('Paused', 'warn');
             setStep(job.stage);
-            progressTitle.textContent = total && job.stage === 'shots' ? `Paused after shot ${done} of ${total}` : `Paused (${job.message || job.stage})`;
+            progressTitle.textContent = total && job.stage === 'shots' ? `Paused after shot ${done} of ${total}` : `Paused (${plainMsg(job.message) || job.stage})`;
             progressTime.textContent = `${fmtTime(job.elapsed_s || 0)} elapsed`;
             progressSub.textContent = 'Progress is kept. Press ▶ Resume Preprocessing at the top to continue from this point.';
             return;
@@ -358,7 +392,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (stage === 'synthesis') pct = 94;
         progressFill.style.width = `${pct}%`;
         progressTitle.textContent = total && stage === 'shots'
-            ? `Describing shot ${Math.min(done + 1, total)} of ${total}` : (job.message || 'Working…');
+            ? `Describing shot ${Math.min(done + 1, total)} of ${total}` : (plainMsg(job.message) || 'Working…');
         const eta = job.eta_s ? ` · about ${fmtTime(job.eta_s)} left` : '';
         progressTime.textContent = `${fmtTime(job.elapsed_s || 0)} elapsed${eta}`;
         progressSub.textContent = done ? `${done} shot${done > 1 ? 's' : ''} ready below. You can open them while the rest are analyzed.` : '';
@@ -372,6 +406,7 @@ document.addEventListener('DOMContentLoaded', () => {
         chatEmpty.classList.remove('hidden');
         warningBox.textContent = '';
         shotList.innerHTML = '';
+        renderedShotSigs = [];
         timeline.innerHTML = '';
         timelineScale.innerHTML = '';
         storyList.innerHTML = '';
@@ -392,19 +427,35 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // While running, only append newly finished shots (no flicker). The final render replaces them all,
     // because logo text is consolidated across shots only once the run is complete.
+    // One entry per shot number, in film order (a resumed job fills gaps in the middle, so the
+    // list does not only grow at the end; a repeated report replaces the earlier one).
+    const shotKey = (rep) => (rep && rep.shot ? rep.shot.index : -1);
+    const shotSig = (rep) => `${shotKey(rep)}:${has((rep.description || {}).summary) ? 1 : 0}:${rep.error ? 1 : 0}`;
+    function uniqueShots(list) {
+        const byIndex = new Map();
+        (list || []).forEach((rep) => byIndex.set(shotKey(rep), rep));
+        return [...byIndex.values()].sort((a, b) => shotKey(a) - shotKey(b));
+    }
+    var renderedShotSigs = [];
+
     function renderShots(shots, finalResult) {
-        shots = shots || [];
-        if (finalResult) {
+        shots = uniqueShots(shots);
+        const sigs = shots.map(shotSig);
+        const extendsRendered = renderedShotSigs.length <= sigs.length
+            && renderedShotSigs.every((sg, i) => sg === sigs[i])
+            && shotList.children.length === renderedShotSigs.length;
+        if (finalResult || !extendsRendered) {
             shotList.innerHTML = '';
             storyList.innerHTML = '';
             shots.forEach((rep) => { shotList.appendChild(buildShotCard(rep)); storyList.appendChild(buildStoryRow(rep)); });
-            renderTimeline(shots, finalResult.video.duration_s);
+            if (finalResult) renderTimeline(shots, finalResult.video.duration_s);
         } else {
-            for (let i = shotList.children.length; i < shots.length; i++) {
+            for (let i = renderedShotSigs.length; i < shots.length; i++) {
                 shotList.appendChild(buildShotCard(shots[i]));
                 storyList.appendChild(buildStoryRow(shots[i]));
             }
         }
+        renderedShotSigs = sigs;
         shotCount.textContent = String(shots.length);
         storyBox.classList.toggle('hidden', shots.length === 0);
         const grew = shots.length !== currentShots.length;
@@ -485,6 +536,15 @@ document.addEventListener('DOMContentLoaded', () => {
             warningBox.classList.remove('hidden', 'ok');
             warningBox.innerHTML = notes.map((w) => `⚠️ ${w}`).join('<br>');
         }
+        // Descriptions still pending: offer Resume / Restart right here, for this reel.
+        const pendKey = currentReel || (currentUploadedFilename ? `upload:${currentUploadedFilename}` : null);
+        if (pendKey && (described < r.shots.length || !r.recreation_prompt)) {
+            const missing = r.shots.length - described;
+            warningBox.classList.remove('hidden', 'ok');
+            warningBox.insertAdjacentHTML('beforeend', `${warningBox.innerHTML ? '<br>' : ''}<div class="pend-panel" data-key="${esc(pendKey)}">
+                <span class="pend-text"><strong>Description pending</strong> · ${missing ? `${missing} of ${r.shots.length} shots still need a description` : 'the final prompt is still missing'}.</span>
+                ${pendButtonsHTML(pendKey)}</div>`);
+        }
         if (job.cached) {
             warningBox.classList.remove('hidden');
             warningBox.classList.add('ok');
@@ -499,7 +559,7 @@ document.addEventListener('DOMContentLoaded', () => {
             .filter((x) => x.description && (x.description.structured_prompt || x.description.video_prompt))
             .map((x) => x.description.structured_prompt || { shot: x.shot.index, ...x.description.video_prompt });
         copyShotPromptsBtn.classList.toggle('hidden', currentShotPrompts.length === 0);
-        reportModelTag.textContent = `Model: ${r.model} · Shots: ${r.detector}`;
+        reportModelTag.textContent = '';
         if (r.recreation_prompt) {
             reportMarkdown.innerHTML = renderMarkdown(r.recreation_prompt);
             promptBox.classList.remove('hidden');
@@ -583,7 +643,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const noAi = !Object.keys(d).length;
         const body = noAi
             ? `<p class="shot-error">${rep.error && !/quota|rate limit|429/i.test(rep.error)
-                ? `⚠️ ${esc(rep.error)}` : 'No AI description for this shot (the Groq usage limit was reached). The measurements above are still accurate.'}</p>`
+                ? `⚠️ ${esc(rep.error)}` : 'No AI description for this shot (the daily AI limit was reached). The measurements above are still accurate.'}</p>`
             : `<div class="kv-grid">
                    ${field('Camera angle', d.camera_angle)}${field('Distance', d.camera_distance)}
                    ${field('Movement', d.camera_movement)}${field('Lens', d.lens_feel)}
@@ -604,7 +664,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         `<button type="button" class="vp-tab" data-tab="${x}">${x[0].toUpperCase() + x.slice(1)}</button>`).join('')}
                 </div>
                 <pre class="vp-body"></pre>
-                ${d.structured_prompt ? '<p class="vp-note">provenance in the JSON: <b>measured</b> = computed from the video, <b>ai_estimate</b> = vision model, <b>default</b> = rule.</p>' : ''}
+                ${d.structured_prompt ? '<p class="vp-note">provenance in the JSON: <b>measured</b> = computed from the video, <b>ai_estimate</b> = AI estimate, <b>default</b> = rule.</p>' : ''}
             </details>` : '';
 
         const thumb = shotThumb(rep);
@@ -799,7 +859,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }));
         dmMeta.textContent = `Last DM received: ${ago(d.last_webhook_at)} · checked ${ago(d.checked_at)}`;
         if (dmOk) {
-            igLive.title = `DM delivery OK via ${d.tunnel_host}. Last DM received ${ago(d.last_webhook_at)}.`;
+            igLive.title = `Instagram DMs are arriving. Last DM received ${ago(d.last_webhook_at)}.`;
         }
     }
 
@@ -853,11 +913,11 @@ document.addEventListener('DOMContentLoaded', () => {
             state.className = 'q-state';
             if (q.status === 'processing') {
                 const num = document.createElement('span');
-                num.className = 'q-now';
+                num.className = 'q-now'; num.title = allPaused ? 'Paused: press Resume at the top to continue' : 'This reel is being analysed right now';
                 num.textContent = allPaused ? '⏸' : '▶';
                 state.textContent = allPaused ? 'Paused (top button)' : 'Processing now';
                 const del = document.createElement('button');
-                del.type = 'button'; del.className = 'q-btn q-del'; del.textContent = '🗑'; del.title = 'Stop and delete this reel';
+                del.type = 'button'; del.className = 'q-btn q-del'; del.textContent = '🗑'; del.title = 'Stop analysing this reel and delete it';
                 del.addEventListener('click', () => deleteVideo(`reel:${q.shortcode}`, q.shortcode, q.status, del));
                 li.append(num, name, state, del);
                 return li;
@@ -878,11 +938,11 @@ document.addEventListener('DOMContentLoaded', () => {
             num.addEventListener('blur', () => { qSig = ''; });
             state.textContent = q.held ? 'Paused' : allPaused ? 'Waiting (all paused)' : 'Waiting';
             const up = document.createElement('button');
-            up.type = 'button'; up.className = 'q-btn'; up.textContent = '▲'; up.title = 'Move up';
+            up.type = 'button'; up.className = 'q-btn'; up.textContent = '▲'; up.title = 'Move up: run this reel sooner';
             up.disabled = q.position <= 1;
             up.addEventListener('click', () => queueAction(q.shortcode, 'move', q.position - 1));
             const down = document.createElement('button');
-            down.type = 'button'; down.className = 'q-btn'; down.textContent = '▼'; down.title = 'Move down';
+            down.type = 'button'; down.className = 'q-btn'; down.textContent = '▼'; down.title = 'Move down: run this reel later';
             down.disabled = q.position >= waiting.length;
             down.addEventListener('click', () => queueAction(q.shortcode, 'move', q.position + 1));
             const hold = document.createElement('button');
@@ -892,7 +952,7 @@ document.addEventListener('DOMContentLoaded', () => {
             hold.title = q.held ? 'Let this reel run when its turn comes' : 'Skip this reel until you resume it';
             hold.addEventListener('click', () => queueAction(q.shortcode, q.held ? 'release' : 'hold'));
             const del = document.createElement('button');
-            del.type = 'button'; del.className = 'q-btn q-del'; del.textContent = '🗑'; del.title = 'Delete this reel';
+            del.type = 'button'; del.className = 'q-btn q-del'; del.textContent = '🗑'; del.title = 'Remove this reel from the queue and delete it';
             del.addEventListener('click', () => deleteVideo(`reel:${q.shortcode}`, q.shortcode, q.status, del));
             li.append(num, name, state, up, down, hold, del);
             return li;
@@ -1013,6 +1073,10 @@ document.addEventListener('DOMContentLoaded', () => {
     let reelRows = '';          // last rendered list, as JSON
 
     const keyOf = (it) => `${it.kind}:${it.id}`;
+    let deepLinkKey = (() => {
+        const k = new URLSearchParams(location.search).get('open') || '';
+        return /^(reel|upload):[^/\\]+$/.test(k) ? k : null;
+    })();
     const splitKey = (key) => {
         const i = key.indexOf(':');
         return { kind: key.slice(0, i), id: key.slice(i + 1) };
@@ -1046,13 +1110,85 @@ document.addEventListener('DOMContentLoaded', () => {
         reelTimer = setTimeout(() => { if (currentReel === key) openReel(key, true); }, ms);
     }
 
+    // ---------- Resume / Restart for reels whose descriptions are pending ----------
+    const describeBusy = new Map();   // key -> 'resume' | 'restart' while the request is in flight / queued
+    const describeWatch = new Map();  // key -> title, until the re-run finishes (then a toast)
+
+    function pendButtonsHTML(key, compact = false) {
+        const busy = describeBusy.get(key);
+        const btn = (mode, icon, label, busyLabel, cls, tip) => {
+            const on = busy === mode;
+            return `<button type="button" class="pend-btn ${cls}${on ? ' loading' : ''}" data-key="${esc(key)}" data-mode="${mode}"
+                ${busy ? 'disabled aria-disabled="true"' : ''} title="${tip}">
+                ${on ? '<span class="pend-spin" aria-hidden="true"></span>' : `<span aria-hidden="true">${icon}</span>`}
+                <span>${on ? busyLabel : label}</span></button>`;
+        };
+        return `<span class="pend-actions${compact ? ' compact' : ''}">`
+            + btn('resume', '▶', 'Resume', 'Resuming…', 'pend-resume', 'Describe only the shots that are still missing, then write the final prompt')
+            + btn('restart', '↻', 'Restart', 'Restarting…', 'pend-restart', 'Analyse this reel again from scratch')
+            + '</span>';
+    }
+
+    function paintPendButtons(key) {
+        document.querySelectorAll('.pend-actions').forEach((el) => {
+            const b = el.querySelector('.pend-btn');
+            if (b && b.dataset.key === key) el.outerHTML = pendButtonsHTML(key, el.classList.contains('compact'));
+        });
+    }
+
+    async function startDescribe(key, mode) {
+        if (!key || describeBusy.has(key)) return;   // one request per reel at a time
+        const { kind, id } = splitKey(key);
+        describeBusy.set(key, mode);
+        paintPendButtons(key);
+        try {
+            const res = await fetch(`/api/videos/${kind}/${encodeURIComponent(id)}/describe?mode=${mode}`, { method: 'POST' });
+            const body = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(res.status === 429 ? 'Another video is being analysed right now. Try again when it finishes.' : (body.detail || 'Could not start'));
+            clientLog('info', `describe ${mode}`, key);
+            describeWatch.set(key, id);
+            showToast(body.already ? 'Already running for this reel' : (mode === 'resume' ? 'Resuming the missing descriptions…' : 'Restarting the analysis…'));
+            reelRows = '';
+            if (currentReel === key) openReel(key);
+        } catch (err) {
+            describeBusy.delete(key);
+            paintPendButtons(key);
+            showUiError(`${mode === 'resume' ? 'Resume' : 'Restart'} failed: ${err.message}`);
+        }
+    }
+
+    // Keep the loading state until the list shows the reel running, then announce when it is done.
+    function trackDescribe(rows) {
+        for (const r of rows) {
+            const key = keyOf(r);
+            if (describeBusy.has(key) && (r.status === 'queued' || r.status === 'processing' || (r.status === 'done' && !r.pending))) describeBusy.delete(key);
+            if (describeWatch.has(key) && (r.status === 'done' || r.status === 'failed') && !describeBusy.has(key)) {
+                describeWatch.delete(key);
+                if (r.status === 'failed') showToast(`${r.title}: the re-run stopped`);
+                else if (r.pending) showToast(`${r.title}: still ${r.shots - (r.described || 0)} shot(s) pending (daily AI limit)`);
+                else showToast(`✓ ${r.title}: all descriptions are done`);
+                if (currentReel === key) openReel(key);
+            }
+        }
+    }
+
+    document.addEventListener('click', (e) => {
+        const b = e.target.closest('.pend-btn');
+        if (!b) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (b.disabled) return;
+        startDescribe(b.dataset.key, b.dataset.mode);
+    });
+
     function highlightReel() {
         igList.querySelectorAll('.ig-item').forEach((el) => el.classList.toggle('active', el.dataset.key === currentReel));
         syncReelSelect();
     }
 
     function renderReelList(rows) {
-        const sig = JSON.stringify(rows);
+        trackDescribe(rows);
+        const sig = JSON.stringify(rows) + JSON.stringify([...describeBusy]);
         if (sig === reelRows) return; // unchanged: keep the DOM so clicks never land on a replaced row
         reelRows = sig;
         fillReelSelect(rows);
@@ -1067,20 +1203,30 @@ document.addEventListener('DOMContentLoaded', () => {
             else if (r.status === 'failed') sub = r.message || 'Failed';
             else if (r.status === 'new') sub = ['Not analyzed yet', r.duration ? `${r.duration}s` : '', when].filter(Boolean).join(' · ');
             else sub = reelProgressText(r);
-            const label = r.status === 'new' ? 'saved' : r.status;
+            const pendingRow = r.status === 'done' && r.pending;
+            if (pendingRow) sub = [`${r.described ?? 0}/${r.shots} described`, r.duration ? `${r.duration}s` : '', when].filter(Boolean).join(' · ');
+            const label = pendingRow ? 'pending' : (r.status === 'new' ? 'saved' : r.status);
             const thumb = r.thumb
                 ? `<img class="ig-thumb" src="${esc(r.thumb)}" alt="" loading="lazy">`
                 : `<span class="ig-thumb">${r.kind === 'reel' ? '🎞️' : '🎬'}</span>`;
-            const src = r.kind === 'reel'
-                ? '<span class="ig-src reel" title="Sent by Instagram DM">Instagram</span>'
-                : '<span class="ig-src upload" title="Uploaded here">Upload</span>';
+            const tags = (r.buckets || []).map((b) => '#' + b).join(' ');
+            const src = r.kind !== 'reel'
+                ? '<span class="ig-src upload" title="Source: uploaded on this page">Upload</span>'
+                : r.source === 'hashtag'
+                    ? `<span class="ig-src reel" title="Source: found by hashtag on 8020 and approved there${r.category ? ' · ' + esc(r.category) : ''}">${esc(tags || 'Hashtag')}</span>`
+                    : '<span class="ig-src reel" title="Source: sent to your Instagram account by DM">Instagram DM</span>';
+            const statusTip = pendingRow ? `Description pending: ${r.described ?? 0} of ${r.shots} shots are described. Use Resume to finish it`
+                : ({ done: 'Done: fully analysed. Click the reel to see it', failed: 'Failed: the analysis stopped. Open the reel to see why',
+                    new: 'Saved: not analysed yet', queued: 'Queued: waiting for its turn', processing: 'Analysing now',
+                    downloading: 'Downloading the reel from Instagram' }[r.status] || r.status);
             return `<div class="ig-row"><button type="button" class="ig-item" data-key="${esc(keyOf(r))}">
                 ${thumb}
                 <span class="ig-body">
-                    <span class="ig-title"><span class="ig-name" title="${esc(r.title)}">${esc(r.title)}</span> <span class="ig-status ${esc(r.status)}">${esc(label)}</span></span>
+                    <span class="ig-title"><span class="ig-name" title="${esc(r.title)}">${esc(r.title)}</span> <span class="ig-status ${esc(pendingRow ? 'pending' : r.status)}" title="${esc(statusTip)}">${esc(label)}</span></span>
                     <span class="ig-sub" title="${esc(sub)}">${src} ${esc(sub)}</span>
                 </span>
-            </button><button type="button" class="ig-del" data-key="${esc(keyOf(r))}" data-title="${esc(r.title)}" data-status="${esc(r.status)}" title="Delete this video and its files">🗑</button></div>`;
+            </button><button type="button" class="ig-del" data-key="${esc(keyOf(r))}" data-title="${esc(r.title)}" data-status="${esc(r.status)}" title="Delete this video, its analysis and its files">🗑</button></div>`
+                + (pendingRow ? `<div class="ig-pend">${pendButtonsHTML(keyOf(r), true)}</div>` : '');
         }).join('');
         igList.querySelectorAll('.ig-item').forEach((el) => el.addEventListener('click', () => openReel(el.dataset.key)));
         igList.querySelectorAll('.ig-del').forEach((el) => el.addEventListener('click', (e) => {
@@ -1120,13 +1266,13 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     let openAfterDelete = false;
 
-    function showToast(text) {
+    function showToast(text, ms = 2600) {
         const t = document.createElement('div');
         t.className = 'toast-msg';
         t.textContent = text;
         document.body.appendChild(t);
-        setTimeout(() => t.classList.add('out'), 2600);
-        setTimeout(() => t.remove(), 3200);
+        setTimeout(() => t.classList.add('out'), ms);
+        setTimeout(() => t.remove(), ms + 600);
     }
 
     async function refreshReelList() {
@@ -1137,7 +1283,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const rows = data.items;
             igLive.classList.toggle('off', !data.pipeline_online);
             igLive.textContent = data.pipeline_online ? '● live' : '● Instagram offline';
-            igLive.title = data.pipeline_online ? 'Checks for new reels every few seconds' : 'The Instagram pipeline (port 8010) is not running';
+            igLive.title = data.pipeline_online ? 'Checks for new reels every few seconds' : 'Instagram is not connected right now';
             renderReelList(rows);
             if (openAfterDelete) {
                 openAfterDelete = false;
@@ -1147,8 +1293,14 @@ document.addEventListener('DOMContentLoaded', () => {
             const reelKeys = rows.filter((r) => r.kind === 'reel').map(keyOf);
             if (knownReels === null) {
                 knownReels = new Set(reelKeys);
-                // First visit: open the newest video so its analysis is on screen straight away.
-                if (rows.length && !currentUploadedFilename && !currentReel) openReel(keyOf(rows[0]));
+                // A link from the mood board (?open=reel:<shortcode> or ?open=upload:<file>) opens that reel;
+                // otherwise open the newest video so its analysis is on screen straight away.
+                if (deepLinkKey) {
+                    openReel(deepLinkKey);
+                    setTimeout(() => document.querySelector('.results-container, #resultsContainer')
+                        ?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 400);
+                    deepLinkKey = null;
+                } else if (rows.length && !currentUploadedFilename && !currentReel) openReel(keyOf(rows[0]));
             } else {
                 const fresh = reelKeys.filter((k) => !knownReels.has(k));
                 fresh.forEach((k) => knownReels.add(k));
@@ -1208,6 +1360,18 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // refresh=true: same item, still waiting (no job yet); update the progress text only.
+    // "Sent again by DM" popup (resent.js): Show opens that reel here and highlights it in the list.
+    document.addEventListener('resent:show', (e) => {
+        e.preventDefault();
+        openReel(e.detail.key);
+        const row = document.querySelector(`.ig-item[data-key="${CSS.escape(e.detail.key)}"]`);
+        if (row) {
+            window.resentHighlight(row);
+            setTimeout(() => document.querySelector('.results-container, #resultsContainer')
+                ?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 1200);
+        }
+    });
+
     async function openReel(key, refresh = false) {
         if (!key) return;
         if (!refresh) {
@@ -1281,6 +1445,19 @@ document.addEventListener('DOMContentLoaded', () => {
             setStatus('Error', '#f87171');
             setHeroState('Failed', 'bad');
             showReelNotice(`⚠️ This ${kind === 'reel' ? 'reel' : 'video'} failed: ${esc(data.message || 'unknown error')}`, kind === 'reel');
+            return;
+        }
+        // Waiting in line to resume: keep showing what the earlier run already finished.
+        if (data.status === 'queued' && data.result && (data.result.shots || []).length) {
+            if (!refresh) {
+                resetResults();
+                handleJob({ status: 'done', job_id: data.job_id, shots: data.result.shots, result: data.result, cached: false });
+                warningBox.classList.remove('hidden', 'ok');
+                warningBox.insertAdjacentHTML('afterbegin', '⏳ Waiting in the queue to continue. The descriptions finished earlier are kept and shown below; only the missing ones will be added.<br>');
+                warningBox.querySelectorAll('.pend-panel').forEach((el) => el.remove());
+                setHeroState('Queued to resume', 'warn');
+            }
+            scheduleReelRefresh(4000);
             return;
         }
         // queued / processing

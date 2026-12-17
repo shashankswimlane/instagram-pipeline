@@ -112,6 +112,8 @@ class GroqLLM:
                     ) from exc
                 last = exc
                 wait = self._s.llm_retry_backoff_s * attempt
+                if getattr(exc, "status_code", None) == 429 and "per minute" in str(exc).lower():
+                    wait = max(wait, 61)  # a per-minute token limit (e.g. a free key's OTPM): wait for the next minute
                 logger.warning("Groq call failed (attempt %d/%d): %s", attempt, self._s.llm_retries, exc)
                 if attempt < self._s.llm_retries:
                     time.sleep(wait)

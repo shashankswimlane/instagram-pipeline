@@ -3,11 +3,12 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Groq AI Video Intelligence Studio</title>
+    <title>Reel Studio</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/static/style.css?v=14">
+    <link href="https://fonts.googleapis.com/css2?family=Bagel+Fat+One&family=Bricolage+Grotesque:opsz,wght@12..96,300..800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/static/style.css?v=17">
+    <link rel="stylesheet" href="/static/theme.css?v=3">
     <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
 </head>
 <body>
@@ -21,15 +22,16 @@
         <!-- Header -->
         <header class="header">
             <div class="brand">
-                <div class="brand-icon">⚡</div>
+                <div class="brand-icon">🥭</div>
                 <div class="brand-text">
-                    <h1>Groq <span>Video AI</span></h1>
-                    <p class="subtitle">Shot-by-shot cinematic breakdown &amp; video recreation prompts</p>
+                    <h1>reel<span>studio</span></h1>
+                    <p class="subtitle">Every reel, broken down shot by shot.</p>
                 </div>
             </div>
             <div class="header-badges">
-                <span class="badge badge-primary">⚡ TransNetV2 + Groq Qwen Vision</span>
                 <span class="badge badge-outline" id="statusBadge">Ready</span>
+                <a class="badge badge-link" href="/moodboard" title="Every reel grouped by category, with its workbook">🎞️ Mood board</a>
+                <a class="badge badge-link" id="excelBadge" href="/api/catalog/workbook" title="The Excel that categorizes the reels (editable yellow columns)">📊 Excel</a>
                 <div class="proc-ctl" id="procCtl" title="Preprocessing of reels and uploads">
                     <span class="proc-state idle" id="procState"><i></i><b id="procLabel">Idle</b></span>
                     <button class="btn btn-secondary btn-sm proc-btn" id="procToggle" type="button">⏸ Pause Preprocessing</button>
@@ -68,12 +70,17 @@
                 </div>
 
                 <div class="card-header border-top">
-                    <h2><span class="step-num">1</span> Upload MP4 Video</h2>
-                    <p>Or select / drag & drop a video file for analysis</p>
+                    <div class="card-header-row">
+                        <div>
+                            <h2><span class="step-num">1</span> Upload MP4 Video</h2>
+                            <p>Or select / drag & drop a video file for analysis</p>
+                        </div>
+                        <button type="button" class="btn btn-secondary btn-sm" id="headerUploadBtn">⬆ Upload video</button>
+                    </div>
                 </div>
 
                 <!-- Dropzone -->
-                <div class="dropzone" id="dropzone">
+                <div class="dropzone" id="dropzone" role="button" tabindex="0" aria-label="Upload a video: click to browse or drag and drop a file">
                     <input type="file" id="videoInput" accept="video/mp4,video/quicktime,video/x-msvideo,video/webm" hidden>
                     <div class="dropzone-content" id="dropzonePrompt">
                         <div class="upload-icon-circle">
@@ -127,9 +134,9 @@
                     </p>
 
                     <div class="form-group">
-                        <label for="framesPerShot">Frames shown to the vision model per shot</label>
+                        <label for="framesPerShot">Frames per shot</label>
                         <select id="framesPerShot">
-                            <option value="2">2 frames (faster, fewer tokens)</option>
+                            <option value="2">2 frames (faster)</option>
                             <option value="3" selected>3 frames (start / middle / end)</option>
                             <option value="4">4 frames (more detail)</option>
                         </select>
@@ -143,7 +150,7 @@
                     <button class="btn btn-primary btn-large glow-btn btn-block" id="analyzeBtn" disabled>
                         <span>🎬 Analyze Shots</span>
                     </button>
-                    <p class="settings-note small">On Groq's free tier a shot takes about a minute, so long videos take a while. Progress is shown live.</p>
+                    <p class="settings-note small">Each shot takes about a minute, so longer videos take a while. Progress is shown live.</p>
 
                 </div>
             </section>
@@ -292,6 +299,41 @@
     </div>
 
 
-    <script src="/static/app.js?v=14"></script>
+    <script src="/static/app.js?v=21"></script>
+    <div class="dl-toast" id="dlToast" role="status" aria-live="polite"></div>
+    <script>
+    // Download the workbook in-page so the click gives visible feedback.
+    (function () {
+        const badge = document.getElementById('excelBadge');
+        const toast = document.getElementById('dlToast');
+        let hideTimer = null;
+        if (!badge || !toast) return;
+        const show = (msg, ok) => {
+            toast.textContent = msg;
+            toast.className = 'dl-toast show' + (ok ? '' : ' err');
+            clearTimeout(hideTimer);
+            hideTimer = setTimeout(() => toast.classList.remove('show'), 5500);
+        };
+        badge.addEventListener('click', async (e) => {
+            e.preventDefault();
+            show('Preparing the workbook…', true);
+            try {
+                const resp = await fetch('/api/catalog/workbook', {cache: 'no-store'});
+                if (!resp.ok) throw new Error('HTTP ' + resp.status);
+                const blob = await resp.blob();
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url; a.download = 'Reel_Categorization.xlsx';
+                document.body.appendChild(a); a.click(); a.remove();
+                setTimeout(() => URL.revokeObjectURL(url), 5000);
+                show('✓ Workbook downloaded (' + Math.round(blob.size / 1024) + ' KB) — check your downloads.', true);
+            } catch (err) {
+                show("Couldn't download (" + err.message + '). Open the Mood board and use Download workbook there.', false);
+            }
+        });
+    })();
+    </script>
+    <script src="/static/tips.js?v=1"></script>
+    <script src="/static/resent.js?v=1"></script>
 </body>
 </html>

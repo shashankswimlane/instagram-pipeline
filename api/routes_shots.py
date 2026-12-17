@@ -37,11 +37,18 @@ def get_pipeline() -> ShotAnalysisPipeline:
         return _pipeline
 
 
+def _on_job_finished(job) -> None:
+    """Record the result in history, then hand it to the reel catalog for categorization."""
+    history.on_job_finished(job)
+    from catalog import get_catalog
+    get_catalog().on_job_finished(job)
+
+
 def get_service() -> AnalysisService:
     global _service
     with _lock:
         if _service is None:
-            _service = AnalysisService(get_pipeline, RESPONSES_DIR, on_finish=history.on_job_finished)
+            _service = AnalysisService(get_pipeline, RESPONSES_DIR, on_finish=_on_job_finished)
         return _service
 
 
@@ -50,15 +57,17 @@ def start_shot_analysis(
     filename: str = Form(...),
     frames_per_shot: int = Form(3),
     force: bool = Form(False),
+    mode: str = Form("full"),
 ):
     """Start a shot-level analysis job (or return a cached result). Poll GET /api/analyze-shots/{job_id}."""
     video_path = UPLOADS_DIR / Path(filename).name  # strip any directory components
     if not video_path.is_file():
         raise HTTPException(status_code=404, detail="Video file does not exist.")
-    log.info("Shot analysis requested: file=%s frames_per_shot=%s force=%s", video_path.name, frames_per_shot, force)
+    log.info("Shot analysis requested: file=%s frames_per_shot=%s force=%s mode=%s", video_path.name, frames_per_shot, force, mode)
     try:
         Settings.from_env()  # fail fast with a clear message if the API key is missing
-        job = get_service().submit(video_path, frames_per_shot=frames_per_shot, force=force)
+        mode = mode if mode in ("full", "resume", "restart") else "full"
+        job = get_service().submit(video_path, frames_per_shot=frames_per_shot, force=force, mode=mode)
     except ConfigError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except Busy as exc:

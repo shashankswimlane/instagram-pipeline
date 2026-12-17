@@ -3,6 +3,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import List, Tuple
 from groq import Groq
+from shot_analysis.groq_keys import make_client
 
 from config import (
     GROQ_API_KEY,
@@ -19,7 +20,7 @@ class GroqVisionService:
     def __init__(self):
         if not GROQ_API_KEY or GROQ_API_KEY == "your_groq_api_key_here":
             raise ValueError("GROQ_API_KEY is missing or invalid in configuration.")
-        self.client = Groq(api_key=GROQ_API_KEY)
+        self.client = make_client(GROQ_API_KEY)
         self.model = GROQ_VISION_MODEL
 
     def analyze_video_keyframes(

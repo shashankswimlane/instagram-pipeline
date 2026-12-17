@@ -18,6 +18,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -29,6 +30,7 @@ from typing import List, Tuple
 
 import requests
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
+from pydantic import BaseModel
 
 import delivery
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, RedirectResponse
@@ -124,14 +126,18 @@ def init_db() -> None:
         """
     )
     # job_id / video_file let the Inhouse UI follow a running job live and play the reel.
-    for col in ("job_id", "video_file"):
+    # resent_at: when a reel that was already in the list was DM'd again (shown as a popup on the pages)
+    for col in ("job_id", "video_file", "resent_at"):
         try:
             conn.execute(f"ALTER TABLE reels ADD COLUMN {col} TEXT")
         except sqlite3.OperationalError:
             pass  # already there
     # queue_pos orders the waiting reels (the user can renumber them); held=1 keeps one reel
     # waiting while the rest of the queue carries on.
-    for col in ("queue_pos INTEGER", "held INTEGER DEFAULT 0"):
+    # source='hashtag' rows come from the hashtag tool (port 8020); buckets = the hashtags
+    # they were found under, category = the catalog category of that hashtag.
+    for col in ("queue_pos INTEGER", "held INTEGER DEFAULT 0", "source TEXT DEFAULT 'dm'",
+                "buckets TEXT", "category TEXT"):
         try:
             conn.execute(f"ALTER TABLE reels ADD COLUMN {col}")
         except sqlite3.OperationalError:
@@ -179,7 +185,8 @@ def queued_order(conn) -> list[str]:
     (never-analyzed first, then the shortest, then arrival)."""
     return [r[0] for r in conn.execute(
         "SELECT shortcode FROM reels WHERE status='queued' "
-        "ORDER BY (queue_pos IS NULL), queue_pos, (result_json IS NOT NULL), frames, created_at"
+        "ORDER BY (COALESCE(source,'dm')='hashtag'), (queue_pos IS NULL), queue_pos, "
+        "(result_json IS NOT NULL), frames, created_at"
     ).fetchall()]
 
 
@@ -346,6 +353,8 @@ def set_progress(shortcode: str, text: str) -> None:
     conn.close()
 
 
+RUN_MODE: dict[str, str] = {}  # shortcode -> "resume" | "restart" for the next run (set by retry)
+
 DELETED: set[str] = set()  # reels deleted while the worker had them; it stops at the next check
 
 
@@ -368,7 +377,8 @@ def _run_shot_job(video: Path, shortcode: str) -> dict:
     # submit (the extractor allows one job at a time; 429 = busy, wait and retry)
     while True:
         resp = requests.post(f"{INHOUSE_BASE_URL}/api/analyze-shots",
-                             data={"filename": filename, "frames_per_shot": str(FRAMES_PER_SHOT)}, timeout=120)
+                             data={"filename": filename, "frames_per_shot": str(FRAMES_PER_SHOT),
+                                   "mode": RUN_MODE.get(shortcode, "full")}, timeout=120)
         if resp.status_code == 429 and time.time() < deadline:
             set_progress(shortcode, "Waiting: the analyser is busy with another video")
             time.sleep(15)
@@ -378,6 +388,7 @@ def _run_shot_job(video: Path, shortcode: str) -> dict:
         job = resp.json()
         break
     job_id = job["job_id"]
+    RUN_MODE.pop(shortcode, None)
     set_job_info(shortcode, job_id=job_id)
     log.info("Reel %s: shot job %s started (cached=%s)", shortcode, job_id, job.get("cached"))
     misses = 0
@@ -451,7 +462,7 @@ def next_reel() -> tuple[str, str] | None:
     conn = sqlite3.connect(DB_PATH)
     row = conn.execute(
         "SELECT shortcode, url FROM reels WHERE status='queued' AND COALESCE(held,0)=0 "
-        "ORDER BY (queue_pos IS NULL), queue_pos, created_at LIMIT 1"
+        "ORDER BY (COALESCE(source,'dm')='hashtag'), (queue_pos IS NULL), queue_pos, created_at LIMIT 1"
     ).fetchone()
     conn.close()
     return (row[0], row[1]) if row else None
@@ -560,7 +571,8 @@ async def receive_webhook(request: Request, background: BackgroundTasks):
                              "updated_at=CURRENT_TIMESTAMP WHERE shortcode=?", (shortcode,))
                 queued.append(shortcode)
             else:
-                conn.execute("UPDATE reels SET updated_at=CURRENT_TIMESTAMP WHERE shortcode=?", (shortcode,))
+                conn.execute("UPDATE reels SET updated_at=CURRENT_TIMESTAMP, resent_at=CURRENT_TIMESTAMP WHERE shortcode=?",
+                             (shortcode,))
                 log.info("Reel %s was sent again (already %s)", shortcode, row[0] if row else "?")
         conn.commit()
         conn.close()
@@ -588,9 +600,11 @@ def health():
 
 def local_only(request: Request) -> None:
     """Dashboard/data routes are for this PC only. Requests arriving through the
-    Cloudflare tunnel carry CF headers (and a non-loopback Host) - reject them."""
+    Cloudflare or ngrok tunnel carry proxy headers (and a non-loopback Host) - reject them."""
     host = (request.headers.get("host") or "").split(":")[0]
-    if request.headers.get("cf-connecting-ip") or request.headers.get("cf-ray") or host not in ("127.0.0.1", "localhost"):
+    h = request.headers
+    if h.get("cf-connecting-ip") or h.get("cf-ray") or h.get("x-forwarded-for") or h.get("x-forwarded-host") \
+            or host not in ("127.0.0.1", "localhost"):
         raise HTTPException(status_code=404, detail="not found")
 
 
@@ -617,7 +631,9 @@ def media(name: str, request: Request):
 
 
 @app.post("/reels/{shortcode}/retry")
-def retry_reel(shortcode: str, request: Request, background: BackgroundTasks):
+def retry_reel(shortcode: str, request: Request, background: BackgroundTasks, mode: str = "full"):
+    """mode=resume describes only the shots the last run left without a description;
+    mode=restart analyses the reel again from scratch."""
     local_only(request)
     conn = sqlite3.connect(DB_PATH)
     row = conn.execute("SELECT url,status FROM reels WHERE shortcode=?", (shortcode,)).fetchone()
@@ -627,7 +643,10 @@ def retry_reel(shortcode: str, request: Request, background: BackgroundTasks):
     if row[1] in ("queued", "processing"):
         conn.close()
         return {"ok": False, "detail": "already running"}
-    conn.execute("UPDATE reels SET status='queued', message='', job_id='', held=0, updated_at=CURRENT_TIMESTAMP WHERE shortcode=?", (shortcode,))
+    if mode in ("resume", "restart"):
+        RUN_MODE[shortcode] = mode
+    note = {"resume": "Resuming: describing the missing shots", "restart": "Restarting from scratch"}.get(mode, "")
+    conn.execute("UPDATE reels SET status='queued', message=?, job_id='', held=0, updated_at=CURRENT_TIMESTAMP WHERE shortcode=?", (note, shortcode))
     conn.commit()
     conn.close()
     background.add_task(process_reel, shortcode, row[0])
@@ -734,8 +753,10 @@ def list_reels(request: Request, limit: int = 50):
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     rows = conn.execute(
-        "SELECT shortcode,url,status,message,frames,result_json,job_id,video_file,queue_pos,held,created_at,updated_at "
-        "FROM reels ORDER BY created_at DESC LIMIT ?", (limit,)
+        "SELECT shortcode,url,status,message,frames,result_json,job_id,video_file,queue_pos,held,created_at,updated_at,resent_at,"
+        "source,buckets,category "
+        "FROM reels WHERE NOT (COALESCE(source,'dm')='hashtag' AND status!='done') "
+        "ORDER BY created_at DESC LIMIT ?", (limit,)
     ).fetchall()
     conn.close()
     out = []
@@ -751,6 +772,11 @@ def list_reels(request: Request, limit: int = 50):
                     urls = (shots[0].get("keyframe_urls") or []) if shots else []
                     item["thumb"] = urls[len(urls) // 2] if urls else None
                     item["duration"] = (res.get("video") or {}).get("duration_s")
+                    described = sum(1 for sh in shots if (sh.get("description") or {}).get("summary")
+                                    or (sh.get("description") or {}).get("video_prompt"))
+                    item["described"] = described
+                    item["prompt_ok"] = bool(res.get("recreation_prompt"))
+                    item["pending"] = bool(shots) and (described < len(shots) or not res.get("recreation_prompt"))
                 else:
                     item["thumb"] = (res.get("keyframes") or [None])[0]
                     item["duration"] = res.get("video_duration")
@@ -758,6 +784,78 @@ def list_reels(request: Request, limit: int = 50):
                 pass
         out.append(item)
     return out
+
+
+class HashtagReel(BaseModel):
+    shortcode: str
+    url: str
+    bucket: str
+    category: str = ""
+    video_path: str = ""
+
+
+@app.post("/reels/enqueue")
+def enqueue_hashtag_reel(item: HashtagReel, request: Request):
+    """Called by the hashtag tool (8020) for a Reel it fetched with the official Graph API.
+    It already downloaded the file from Meta's media_url, so no yt-dlp is needed: the file is
+    copied to downloads/<shortcode>.mp4 and the reel joins the queue after any DM reels.
+    The reel stays out of GET /reels (and so out of the 8000 list) until it is done."""
+    local_only(request)
+    if not re.fullmatch(r"[A-Za-z0-9_-]{5,40}", item.shortcode):
+        raise HTTPException(status_code=400, detail="bad shortcode")
+    if not REEL_RE.search(item.url):
+        raise HTTPException(status_code=400, detail="url must be an instagram.com reel/post permalink")
+    target = DOWNLOAD_DIR / f"{item.shortcode}.mp4"
+    if item.video_path:
+        src = Path(item.video_path)
+        if src.suffix.lower() != ".mp4" or not src.is_file():
+            raise HTTPException(status_code=400, detail="video_path must be an existing .mp4 file")
+        if not (target.exists() and target.stat().st_size > 0):
+            shutil.copyfile(src, target)
+    elif not target.exists():
+        raise HTTPException(status_code=400, detail="video_path is required (no scraping fallback)")
+    bucket = item.bucket.strip().lstrip("#").lower()
+    conn = sqlite3.connect(DB_PATH)
+    row = conn.execute("SELECT status, buckets, COALESCE(source,'dm') FROM reels WHERE shortcode=?",
+                       (item.shortcode,)).fetchone()
+    queued = False
+    if row is None:
+        conn.execute("INSERT INTO reels(shortcode,url,status,message,source,buckets,category) "
+                     "VALUES(?,?,?,?,?,?,?)",
+                     (item.shortcode, item.url, "queued", "Waiting in the queue (from hashtag tool)",
+                      "hashtag", bucket, item.category))
+        queued = True
+    else:
+        have = [b for b in (row[1] or "").split(",") if b]
+        if bucket and bucket not in have:
+            have.append(bucket)
+        conn.execute("UPDATE reels SET buckets=?, category=COALESCE(NULLIF(category,''), ?) WHERE shortcode=?",
+                     (",".join(have), item.category, item.shortcode))
+        if row[0] == "failed" and row[2] == "hashtag":
+            conn.execute("UPDATE reels SET status='queued', message='Sent again by the hashtag tool', job_id='', "
+                         "held=0, updated_at=CURRENT_TIMESTAMP WHERE shortcode=?", (item.shortcode,))
+            queued = True
+    conn.commit()
+    conn.close()
+    if queued:
+        DELETED.discard(item.shortcode)
+        process_reel(item.shortcode, item.url)
+    log.info("Hashtag reel %s (#%s) %s", item.shortcode, bucket, "queued" if queued else "already known")
+    return {"ok": True, "queued": queued}
+
+
+@app.get("/hashtag-reels")
+def hashtag_reels_status(request: Request):
+    """Status of every reel the hashtag tool sent, including ones still hidden from /reels."""
+    local_only(request)
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    rows = conn.execute(
+        "SELECT shortcode,url,status,message,frames,queue_pos,buckets,category,source,updated_at "
+        "FROM reels WHERE buckets IS NOT NULL AND buckets!=''"
+    ).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
 
 
 @app.get("/reels/{shortcode}")

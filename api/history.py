@@ -72,12 +72,37 @@ def set_result(filename: str, result: dict[str, Any]) -> None:
         data = _load()
         if filename in data:
             data[filename].update(
-                status="done", shots=len(shots), error=None,
+                status="done", shots=len(shots), error=None, **_completeness(result),
                 thumb=urls[len(urls) // 2] if urls else data[filename].get("thumb"),
                 duration=(result.get("video") or {}).get("duration_s") or data[filename].get("duration"),
                 analyzed_at=_now(),
             )
             _write(data)
+
+
+def _completeness(result: dict[str, Any]) -> dict[str, Any]:
+    from shot_analysis.pipeline import completeness
+    c = completeness(result)
+    return {"described": c["described"], "prompt_ok": c["prompt"], "pending": c["pending"]}
+
+
+def ensure_completeness(entry: dict[str, Any]) -> dict[str, Any]:
+    """Entries saved before completeness was tracked: work it out once from the saved result."""
+    if entry.get("status") != "done" or "pending" in entry:
+        return entry
+    path = _result_path(entry["filename"])
+    if not path.is_file():
+        return entry
+    try:
+        extra = _completeness(json.loads(path.read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        return entry
+    with _lock:
+        data = _load()
+        if entry["filename"] in data:
+            data[entry["filename"]].update(extra)
+            _write(data)
+    return {**entry, **extra}
 
 
 def set_error(filename: str, error: str) -> None:

@@ -44,12 +44,14 @@ async def list_videos():
     for r in reels:
         items.append({**r, "kind": "reel", "id": r["shortcode"], "title": r["shortcode"]})
     for e in history.entries():
-        e = _live_status(e)
+        e = history.ensure_completeness(_live_status(e))
         items.append({
             "kind": "upload", "id": e["filename"], "title": e.get("original_name") or e["filename"],
             "status": e.get("status"), "message": e.get("error") or "", "created_at": e.get("created_at"),
             "duration": e.get("duration"), "shots": e.get("shots") or 0, "thumb": e.get("thumb"),
             "job_id": e.get("job_id"),
+            "described": e.get("described"), "prompt_ok": e.get("prompt_ok"),
+            "pending": bool(e.get("pending")) and e.get("status") == "done",
         })
     items.sort(key=lambda x: x.get("created_at") or "", reverse=True)
     return {"items": items, "pipeline_online": reels_ok}
@@ -149,3 +151,50 @@ async def delete_upload(filename: str):
     svc.forget_video(filename)
     logger.info("Deleted upload %s: %.1f MB freed", filename, freed / 1e6)
     return {"ok": True, "freed_mb": round(freed / 1e6, 1)}
+
+
+@router.post("/{kind}/{video_id}/describe")
+async def finish_descriptions(kind: str, video_id: str, mode: str = "resume"):
+    """Resume (describe only the shots still missing a description, then write the final prompt)
+    or Restart (analyse again from scratch) a video whose descriptions are pending."""
+    from shot_analysis.service import Busy
+    from shot_analysis.pipeline import completeness
+
+    if mode not in ("resume", "restart"):
+        raise HTTPException(status_code=400, detail="mode must be resume or restart")
+    if kind == "upload":
+        name = Path(video_id).name
+        entry = history.get(name)
+        path = UPLOADS_DIR / name
+        if entry is None or not path.is_file():
+            raise HTTPException(status_code=404, detail="Video not found")
+        if entry.get("status") == "processing":
+            job = get_service().get(entry.get("job_id") or "")
+            if job is not None and job.status in ("queued", "running"):
+                return {"ok": True, "already": True, "job_id": job.id}
+        previous = entry.get("result") if mode == "resume" else None
+        try:
+            job = get_service().submit(path, mode=mode, previous=previous)
+        except Busy as exc:
+            raise HTTPException(status_code=429, detail=str(exc))
+        if job.status in ("queued", "running"):
+            history.set_job(name, job.id)
+        else:
+            history.on_job_finished(job)
+        logger.info("Describe %s for upload %s: job %s", mode, name, job.id)
+        return {"ok": True, "job_id": job.id, "mode": job.mode}
+
+    if kind != "reel" or not SHORTCODE_RE.match(video_id):
+        raise HTTPException(status_code=400, detail="Bad video id")
+    from .routes_instagram import _post, get_reel
+    reel = await get_reel(video_id)
+    if reel.get("status") in ("queued", "processing"):
+        return {"ok": True, "already": True}
+    if mode == "resume" and reel.get("result") and reel.get("video_file"):
+        # the pipeline keeps this reel's result; hand it to the analyser so it can continue it
+        if completeness(reel["result"])["pending"]:
+            sha = video_sha256(UPLOADS_DIR / reel["video_file"])
+            get_service().save_partial(sha, reel["result"])
+    res = await _post(f"/reels/{video_id}/retry", params={"mode": mode})
+    logger.info("Describe %s for reel %s: %s", mode, video_id, res)
+    return {"ok": bool(res.get("ok", True)), "already": res.get("detail") == "already running", "mode": mode}

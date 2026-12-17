@@ -1,0 +1,38 @@
+{
+  "bucket": [
+    "sareelove", "ethnicwear", "bridallehenga", "streetwear", "indianjewellery",
+    "perfume", "skincare", "makeup", "mensgrooming",
+    "luxuryrealestate", "realestateindia", "luxuryvilla",
+    "interiordesign", "luxuryinteriors", "homedecor", "architecture",
+    "movietrailer",
+    "carsofinstagram", "electricvehicle", "superbikes",
+    "smartphone", "recipe", "luxuryhotel", "fitnessmotivation", "cricket"
+  ],
+  "categories": {
+    "sareelove": "Fashion & Ethnic > Indian Traditional",
+    "ethnicwear": "Fashion & Ethnic > Ethnic Wear",
+    "bridallehenga": "Fashion & Ethnic > Bridal Fashion",
+    "streetwear": "Fashion & Ethnic > Modern Fashion",
+    "indianjewellery": "Fashion & Ethnic > Jewellery & Accessories",
+    "perfume": "Beauty & Personal Care",
+    "skincare": "Beauty & Personal Care",
+    "makeup": "Beauty & Personal Care",
+    "mensgrooming": "Beauty & Personal Care",
+    "luxuryrealestate": "Real Estate",
+    "realestateindia": "Real Estate",
+    "luxuryvilla": "Real Estate",
+    "interiordesign": "Home & Architecture",
+    "luxuryinteriors": "Home & Architecture",
+    "homedecor": "Home & Architecture",
+    "architecture": "Home & Architecture",
+    "movietrailer": "Entertainment & Media > Film Teasers",
+    "carsofinstagram": "Automotive & Mobility",
+    "electricvehicle": "Automotive & Mobility",
+    "superbikes": "Automotive & Mobility",
+    "smartphone": "Technology & Gadgets",
+    "recipe": "Food & Beverage",
+    "luxuryhotel": "Travel & Hospitality",
+    "fitnessmotivation": "Health & Wellness",
+    "cricket": "Sports & Recreation > Cricket Highlights"
+  }
+}
