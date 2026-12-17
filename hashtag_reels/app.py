@@ -58,9 +58,21 @@ def index():
     return FileResponse(config.STATIC_DIR / "index.html")
 
 
+def _hide_rejected(run):
+    """Rejected Reels are removed: leave them out of run results too."""
+    if not run or not run.get("results"):
+        return run
+    gone = {r["reel_id"] for r in store.pipeline_rows(("rejected",))}
+    if not gone:
+        return run
+    run = {**run, "results": {h: {**x, "reels": [z for z in x.get("reels", []) if z.get("id") not in gone]}
+                              for h, x in run["results"].items()}}
+    return run
+
+
 @app.get("/api/state")
 def state(after: int = 0):
-    run = store.latest_run()
+    run = _hide_rejected(store.latest_run())
     resumable = engine.resumable_run()
     return {
         "status": engine.status(),
@@ -87,7 +99,7 @@ def buckets():
 
 @app.get("/api/runs")
 def runs():
-    return store.recent_runs(20)
+    return [_hide_rejected(r) for r in store.recent_runs(20)]
 
 
 @app.post("/api/validate")
