@@ -230,7 +230,10 @@ class Store:
     def buckets(self) -> dict[str, list[dict]]:
         with self._lock:
             rows = self._db.execute(
-                "SELECT * FROM bucket_reels ORDER BY hashtag, first_saved_at DESC, like_count DESC"
+                # Rejected Reels are kept only as a row (so they are never fetched
+                # or offered again) and are not shown anywhere.
+                "SELECT * FROM bucket_reels WHERE COALESCE(pipeline_status,'') != 'rejected' "
+                "ORDER BY hashtag, first_saved_at DESC, like_count DESC"
             ).fetchall()
         out: dict[str, list[dict]] = {}
         for r in rows:

@@ -164,10 +164,39 @@ class PipelineLink:
         st = rows[0].get("pipeline_status")
         if st not in ("awaiting_approval", "approved"):
             return {"ok": False, "error": f"Reel is {st}, it can't be rejected now"}
-        self._hold(shortcode)
-        self.store.set_pipeline(shortcode, "rejected", "Rejected by you · not sent for shot detailing")
-        self.log("info", f"{shortcode}: rejected (human in the loop)")
+        self.store.set_pipeline(shortcode, "rejected", "Rejected by you · removed")
+        self._remove(shortcode)
+        self.log("info", f"{shortcode}: rejected and removed (8020 bucket, 8010 queue, video)")
         return {"ok": True}
+
+    def _remove(self, shortcode: str) -> None:
+        """Take a rejected Reel out of the system: out of 8010 (row + its video
+        copy) and its 8020 video moved to data/rejected/ (not deleted)."""
+        try:
+            r = self.http.delete(f"{self.base}/reels/{shortcode}", timeout=15)
+            if r.status_code not in (200, 404):
+                self.log("warn", f"{shortcode}: 8010 did not remove it ({r.status_code}); will retry")
+                return
+        except requests.RequestException:
+            self.log("warn", f"{shortcode}: 8010 not reachable; will remove it later")
+            return
+        src = self.video_dir / f"{shortcode}.mp4"
+        if src.exists():
+            dst_dir = self.video_dir.parent / "rejected"
+            dst_dir.mkdir(exist_ok=True)
+            try:
+                src.replace(dst_dir / src.name)
+            except OSError as e:
+                self.log("warn", f"{shortcode}: could not move video: {e}")
+        self.store.set_pipeline(shortcode, "rejected", "Rejected by you · removed everywhere")
+
+    def purge_rejected(self) -> int:
+        """Finish removing Reels rejected earlier (or when 8010 was down)."""
+        n = 0
+        for row in self.store.pipeline_rows(("rejected",)):
+            if "removed everywhere" not in (row.get("pipeline_note") or ""):
+                self._remove(row["shortcode"]); n += 1
+        return n
 
     def _hold(self, shortcode: str) -> bool:
         try:
@@ -200,6 +229,11 @@ class PipelineLink:
                 self.gate_already_sent()
             except Exception as e:
                 self.log("error", f"Approval gate error: {e}")
+            try:
+                if n := self.purge_rejected():
+                    self.log("info", f"Removed {n} previously rejected Reel(s) from 8010 and 8020")
+            except Exception as e:
+                self.log("error", f"Removing rejected Reels failed: {e}")
             while not self._stop.is_set():
                 try:
                     self.tick()

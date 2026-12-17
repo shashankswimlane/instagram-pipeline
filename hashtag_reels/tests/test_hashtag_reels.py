@@ -345,7 +345,11 @@ class CtxResp(Resp):
 
 class FakeHTTP:
     def __init__(self):
-        self.posts, self.pipe = [], []
+        self.posts, self.pipe, self.deletes = [], [], []
+
+    def delete(self, url, timeout=None):
+        self.deletes.append(url)
+        return CtxResp(200, {"ok": True})
 
     def get(self, url, stream=False, timeout=None):
         return CtxResp(200, self.pipe if url.endswith("/hashtag-reels") else {})
@@ -366,12 +370,19 @@ def test_pipeline_link_download_enqueue_and_done(env, tmp_path):
     rows = store.buckets()["coffee"]
     # Human in the loop: downloaded, but nothing is sent until approved.
     assert all(r["pipeline_status"] == "awaiting_approval" for r in rows) and http.posts == []
-    assert link.reject(rows[4]["shortcode"])["ok"]
+    rej = rows[4]["shortcode"]
+    assert link.reject(rej)["ok"]
+    assert http.deletes == [f"http://p/reels/{rej}"]                     # gone from 8010
+    assert (tmp_path / "rejected" / f"{rej}.mp4").exists()                 # video moved, not deleted
+    assert not (tmp_path / "videos" / f"{rej}.mp4").exists()
+    assert rej not in [r["shortcode"] for r in store.buckets()["coffee"]]  # gone from the bucket
+    eng.run(["coffee"]); wait_done(eng)                                    # fetched again ...
+    assert rej not in [r["shortcode"] for r in store.buckets()["coffee"]]  # ... still not offered
     for r in rows[:4]:
         assert link.approve(r["shortcode"])["ok"]
     link.tick()
     rows = store.buckets()["coffee"]
-    assert sorted(r["pipeline_status"] for r in rows) == ["queued"] * 4 + ["rejected"]
+    assert sorted(r["pipeline_status"] for r in rows) == ["queued"] * 4
     enq = [p for p in http.posts if p and "bucket" in p]
     assert len(enq) == 4 and enq[0]["bucket"] == "coffee"
     http.posts = enq
