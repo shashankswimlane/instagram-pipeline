@@ -1,0 +1,163 @@
+# Hashtag top Reels
+
+Fetches the top 5 Reels for each hashtag in a bucket with the **official
+Instagram Graph API** only (no scraping, no unofficial libraries), saves each
+Reel into its hashtag's bucket, and shows everything on one page with a
+**Run** and a **Pause** button.
+
+```
+hashtag_reels/
+  app.py          FastAPI app + JSON API
+  engine.py       Run / Pause / Resume, quota guard, buckets, daily scheduler
+  graph.py        Graph API client (delay between requests, backoff on 429)
+  store.py        SQLite persistence
+  config.py       settings from .env
+  static/index.html  the UI
+  bucket.json     sample bucket
+  tests/          offline tests (Graph API faked)
+  data/           created at runtime, git-ignored (DB, run files, logs)
+```
+
+## Setup
+
+1. Python 3.11+ with `fastapi`, `uvicorn`, `requests` (already in the repo's
+   `.venv`; otherwise `pip install fastapi uvicorn requests`).
+2. Create `hashtag_reels/.env` (never commit it):
+
+   ```
+   HR_ACCESS_TOKEN=EAA...        # token that can call ig_hashtag_search (see below)
+   HR_IG_USER_ID=17841...        # the Instagram professional account id
+   # optional
+   HR_GRAPH_BASE=https://graph.facebook.com/v21.0
+   HR_REQUEST_DELAY=1.0          # seconds between requests
+   HR_PAGE_LIMIT=25              # top_media page size, capped at 50
+   HR_PORT=8020
+   ```
+
+   Anything missing falls back to `IG_ACCESS_TOKEN` / `IG_USER_ID` from
+   `../instagram_pipeline/.env`.
+3. Start it: `..\.venv\Scripts\python.exe run_server.py` and open
+   <http://127.0.0.1:8020>.
+4. Press **Test token** (it reads the IG user only and costs no hashtag quota).
+
+### Which token works
+
+Hashtag search is a Facebook-Login Graph API feature. It needs:
+
+- an Instagram **Business or Creator** account linked to a Facebook Page;
+- an access token from the app with `instagram_basic` (plus
+  `pages_show_list` / `pages_read_engagement` to reach the account);
+- the app's **Instagram Public Content Access** feature. While the app is in
+  Development mode, *Standard* access works for people who hold a role on the
+  app (admin / developer / tester) using their own user token. A **system
+  user** token, or anyone without a role, needs *Advanced* access, which means
+  App Review. If the token lacks it, Meta answers
+  `(#10) To use 'Instagram Public Content Access'...` and the tool stops the run
+  and gives back the quota slot.
+
+Tokens from the newer "Instagram API with Instagram Login" (`IGAA...`) can't
+call hashtag search at all.
+
+## Input
+
+Paste or load a bucket as JSON, CSV or one tag per line:
+
+```json
+{ "bucket": ["coffee", "coffeebrew", "specialtycoffee", "latteart", "espresso"] }
+```
+
+Tags are lower-cased, `#` is stripped and duplicates are dropped. **Validate**
+shows how many are new vs already counted this week and how many quota slots
+are free. A bucket with more than 30 hashtags is refused.
+
+## How the 7-day rolling quota is tracked
+
+Meta allows **30 unique hashtags per rolling 7 days**; only the first query
+of a hashtag counts, and repeats neither count nor restart its timer.
+
+- The `quota` table in `data/hashtag_reels.db` stores one row per hashtag:
+  the time of its **first** query in the current window.
+- "Used" = rows whose first query is less than 7 days old. A slot frees exactly
+  7 days after that hashtag's first query; the UI lists each one with its free
+  time.
+- Before calling `ig_hashtag_search` for a hashtag that is not already in the
+  window, the tool **reserves** its slot atomically. If 30 are already used it
+  does not send the request: the hashtag is marked *skipped (quota)* and a
+  warning goes to the log. So a run can never send a 31st unique hashtag.
+- Re-querying a hashtag inside its window costs nothing and does not touch its
+  timestamp.
+- If the request never reached Meta (network error) or Meta refused it for
+  permissions, the reservation is released.
+- If Meta itself reports the hashtag limit, the rest of the run skips new
+  hashtags.
+
+### Hashtag id cache
+
+`hashtag_cache` keeps `hashtag -> hashtag_id`. The cached id is used while the
+hashtag is inside its 7-day window; `ig_hashtag_search` is only called when the
+id isn't cached or the window has expired (which then counts as a new slot).
+
+## Fetching
+
+For each hashtag: `GET /<hashtag_id>/top_media?user_id=...&fields=id,caption,media_type,media_url,permalink,timestamp,like_count,comments_count&limit=25`,
+following `paging.cursors.after` page by page (page size capped at 50). Only
+`media_type == "VIDEO"` items are kept. Paging stops as soon as 5 are found,
+when there is no next page, or at the 200-result cap.
+
+Rate limits: a pause of `HR_REQUEST_DELAY` before every request; on HTTP 429,
+Graph throttling codes (4, 17, 32, 613, 800xx) or 5xx it retries with
+exponential backoff (2s, 4s, 8s... up to 60s, plus jitter, 5 tries). Every
+request and every quota / rate-limit event is shown in the log panel and
+written to `data/logs/hashtag_reels.log`. The token is masked in logs.
+
+## How Pause / Resume works
+
+- **Run** starts the job. If a paused run exists for the same bucket, Run
+  resumes it (the button says `Run (resume #tag)`).
+- **Pause** sets a flag. The worker checks it before every request, so it
+  stops after the request in flight finishes (a backoff wait is cut short).
+- Progress (`position` = next hashtag) is saved after every hashtag. Finished
+  hashtags are never queried again on resume, so no quota is re-used. If it
+  paused in the middle of a hashtag's pages, the Reels found so far are saved
+  and that hashtag is redone on resume using the cached id (no quota).
+- Status: **Idle / Running / Pausing / Paused / Done** (or Error).
+- If the server stops mid-run, the run comes back as resumable.
+- Pause also pauses the daily schedule until Run is pressed again. Pause works
+  even when nothing is running, for exactly that.
+
+## How Reels are saved into their buckets
+
+After a hashtag is fetched, each Reel is written to `bucket_reels` under that
+hashtag with id, permalink, caption, timestamp, likes, comments and media URL.
+The key is `(hashtag, reel_id)`, so re-runs never create duplicates; a Reel
+seen again just gets its counts refreshed. The same Reel can sit in two
+hashtags' buckets if it ranks for both. A readable copy of all buckets is kept
+in `data/buckets.json`. Everything is on disk, so restarts lose nothing.
+
+## Output
+
+- Each run writes `data/runs/run_<id>_<YYYYmmdd_HHMMSS>.json` (bucket, per
+  hashtag status, Reels, quota at the end).
+- The page shows the latest run as a table (hashtag -> top 5 Reels with
+  preview, likes, comments, link), the status, the quota counter
+  (`12/30 unique hashtags used in last 7 days`) and every bucket with its
+  saved Reels.
+
+## Daily schedule
+
+Tick **Run automatically every day at HH:MM** (this PC's local time) and
+Save. A background thread checks every 20 s and fires at most once per day,
+using the saved bucket and the same quota logic. If the time has already
+passed when you save, the first automatic run is tomorrow. When paused, or if
+a run is already going, that day's slot is skipped and logged. Manual Run works
+anytime.
+
+## Tests
+
+```
+..\.venv\Scripts\python.exe -m pytest tests -q
+```
+
+They cover parsing, the 5-Reel/VIDEO filter, pagination and the 200 cap,
+dedup, persistence across restart, the 30-hashtag refusal and skip, window
+expiry, pause/resume without re-using quota, the scheduler and backoff.

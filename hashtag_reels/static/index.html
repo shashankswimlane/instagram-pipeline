@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hashtag top Reels</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1b1f24; --muted:#667085; --line:#e4e7ec;
+          --green:#12805c; --amber:#b54708; --red:#c01048; --blue:#175cd3; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif; background:var(--bg); color:var(--ink); }
+  header { display:flex; flex-wrap:wrap; gap:16px; align-items:center; padding:16px 24px; background:var(--card); border-bottom:1px solid var(--line); position:sticky; top:0; z-index:5; }
+  h1 { font-size:18px; margin:0 12px 0 0; }
+  h2 { font-size:15px; margin:0 0 10px; }
+  main { padding:20px 24px; display:grid; gap:18px; grid-template-columns: minmax(320px, 380px) 1fr; align-items:start; }
+  .col { display:grid; gap:18px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; }
+  .pill { padding:4px 12px; border-radius:999px; font-weight:600; font-size:13px; background:#eef2f6; }
+  .pill.Running { background:#d1fadf; color:var(--green); } .pill.Pausing { background:#fef0c7; color:var(--amber); }
+  .pill.Paused { background:#fef0c7; color:var(--amber); } .pill.Done { background:#d1e9ff; color:var(--blue); }
+  .pill.Error { background:#ffe4e8; color:var(--red); }
+  .quota { display:flex; align-items:center; gap:8px; }
+  .bar { width:140px; height:8px; background:#eef2f6; border-radius:4px; overflow:hidden; }
+  .bar i { display:block; height:100%; background:var(--green); }
+  .bar.warn i { background:var(--amber); } .bar.full i { background:var(--red); }
+  .buttons { display:flex; gap:10px; margin-left:auto; }
+  button { font:inherit; border:1px solid var(--line); background:#fff; border-radius:8px; padding:7px 12px; cursor:pointer; }
+  button:disabled { opacity:.45; cursor:not-allowed; }
+  .big { font-size:16px; font-weight:700; padding:10px 26px; color:#fff; border:0; }
+  #runBtn { background:var(--green); } #pauseBtn { background:var(--amber); }
+  textarea { width:100%; min-height:110px; font:13px ui-monospace,Consolas,monospace; border:1px solid var(--line); border-radius:8px; padding:8px; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:8px; }
+  .muted { color:var(--muted); } .small { font-size:12px; }
+  .warn { color:var(--amber); } .err { color:var(--red); } .ok { color:var(--green); }
+  table { width:100%; border-collapse:collapse; }
+  th, td { text-align:left; padding:10px 8px; border-top:1px solid var(--line); vertical-align:top; }
+  th { font-size:12px; color:var(--muted); font-weight:600; border-top:0; }
+  .reels { display:flex; gap:10px; flex-wrap:wrap; }
+  .reel { width:132px; font-size:12px; }
+  .thumb { width:132px; height:176px; background:#101828; border-radius:8px; overflow:hidden; display:flex; align-items:center; justify-content:center; color:#98a2b3; position:relative; }
+  .thumb video { width:100%; height:100%; object-fit:cover; }
+  .thumb a.ov { position:absolute; inset:0; }
+  .reel .stats { display:flex; gap:8px; margin-top:4px; }
+  .reel .cap { color:var(--muted); overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
+  .tag { font-weight:700; }
+  details.bucket { border-top:1px solid var(--line); padding:10px 0; }
+  details.bucket summary { cursor:pointer; }
+  #log { height:300px; overflow:auto; background:#0c111d; color:#d0d5dd; font:12px/1.5 ui-monospace,Consolas,monospace; padding:10px; border-radius:8px; }
+  #log .req { color:#84caff; } #log .ok { color:#75e0a7; } #log .warn { color:#fec84b; }
+  #log .rate, #log .quota { color:#fdb022; font-weight:600; } #log .error { color:#fda29b; font-weight:600; }
+  .qlist { max-height:160px; overflow:auto; font-size:12px; }
+  .banner { background:#fffaeb; border:1px solid #fedf89; color:#93370d; padding:10px 14px; border-radius:8px; margin:12px 24px 0; }
+  @media (max-width: 900px) { main { grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Hashtag top Reels</h1>
+  <span id="status" class="pill">Idle</span>
+  <span id="now" class="muted small"></span>
+  <div class="quota" title="Unique hashtags first queried in the last 7 days">
+    <div id="qbar" class="bar"><i style="width:0"></i></div>
+    <span id="qtext">0/30 unique hashtags used in last 7 days</span>
+  </div>
+  <div class="buttons">
+    <button id="runBtn" class="big">Run</button>
+    <button id="pauseBtn" class="big">Pause</button>
+  </div>
+</header>
+<div id="banner" class="banner" hidden></div>
+
+<main>
+  <div class="col">
+    <section class="card">
+      <h2>Hashtag bucket</h2>
+      <textarea id="bucketText" spellcheck="false" placeholder='{ "bucket": ["coffee", "espresso"] }  or  coffee, espresso'></textarea>
+      <div class="row">
+        <button id="validateBtn">Validate</button>
+        <button id="saveBucketBtn">Save bucket</button>
+        <label class="small"><input type="file" id="fileIn" accept=".json,.csv,.txt" hidden><button type="button" onclick="fileIn.click()">Load JSON/CSV…</button></label>
+        <button id="sampleBtn" class="small">Sample</button>
+      </div>
+      <div id="validation" class="small" style="margin-top:8px"></div>
+    </section>
+
+    <section class="card">
+      <h2>Daily run</h2>
+      <div class="row" style="margin-top:0">
+        <label><input type="checkbox" id="schedOn"> Run automatically every day at</label>
+        <input type="time" id="schedTime" value="09:00">
+        <button id="schedSave">Save</button>
+      </div>
+      <div id="schedInfo" class="small muted" style="margin-top:6px"></div>
+    </section>
+
+    <section class="card">
+      <h2>Quota window</h2>
+      <div id="qinfo" class="small muted"></div>
+      <div id="qlist" class="qlist"></div>
+    </section>
+
+    <section class="card">
+      <h2>Connection</h2>
+      <button id="testBtn">Test token (uses no quota)</button>
+      <div id="testOut" class="small" style="margin-top:6px"></div>
+    </section>
+  </div>
+
+  <div class="col">
+    <section class="card">
+      <h2 id="runTitle">Latest run</h2>
+      <div id="runMeta" class="small muted"></div>
+      <table><thead><tr><th style="width:150px">Hashtag</th><th>Top 5 Reels</th></tr></thead><tbody id="results"></tbody></table>
+    </section>
+
+    <section class="card">
+      <h2>Saved Reels by hashtag bucket</h2>
+      <div id="buckets" class="small muted">Nothing saved yet.</div>
+    </section>
+
+    <section class="card">
+      <h2>Log</h2>
+      <div id="log"></div>
+    </section>
+  </div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const fmt = t => t ? new Date(t * 1000).toLocaleString() : "";
+const num = n => n == null ? "–" : Number(n).toLocaleString();
+const safeUrl = u => /^https:\/\//i.test(u || "") ? u : "";
+let lastLog = 0, editorDirty = false, lastRunKey = "", lastBucketsKey = "", state = null;
+
+async function api(path, body) {
+  const opt = body === undefined ? {} : {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)};
+  const r = await fetch(path, opt);
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.detail || j.error || r.statusText);
+  return j;
+}
+
+function reelCard(r) {
+  const link = safeUrl(r.permalink), media = safeUrl(r.media_url);
+  return `<div class="reel">
+    <div class="thumb">${media ? `<video src="${esc(media)}#t=0.5" preload="metadata" muted playsinline></video>` : "no preview"}
+      ${link ? `<a class="ov" href="${esc(link)}" target="_blank" rel="noopener" title="Open on Instagram"></a>` : ""}</div>
+    <div class="stats"><span>♥ ${num(r.like_count)}</span><span>💬 ${num(r.comments_count)}</span></div>
+    <div class="cap">${esc((r.caption || "").slice(0, 120))}</div>
+    ${link ? `<a href="${esc(link)}" target="_blank" rel="noopener">Open reel</a>` : ""}
+  </div>`;
+}
+
+const STATUS_TEXT = {ok:"", partial:"partial", error:"error", skipped_quota:"skipped (quota)", interrupted:"paused here"};
+
+function renderRun(run) {
+  if (!run) { $("results").innerHTML = `<tr><td colspan="2" class="muted">No runs yet. Press Run.</td></tr>`; return; }
+  $("runTitle").textContent = `Run #${run.id}`;
+  $("runMeta").innerHTML = `${esc(run.trigger)} · started ${fmt(run.started_at)}${run.finished_at ? " · finished " + fmt(run.finished_at) : ""} · ${esc(run.status)}${run.output_file ? ` · saved to <code>${esc(run.output_file.split(/[\\/]/).pop())}</code>` : ""}`;
+  const key = JSON.stringify([run.id, run.status, run.position, Object.keys(run.results).length, state.current_hashtag]);
+  if (key === lastRunKey) return; lastRunKey = key;
+  $("results").innerHTML = run.hashtags.map((h, i) => {
+    const res = run.results[h];
+    let body;
+    if (!res) body = h === state.current_hashtag ? `<span class="ok">fetching…</span>` : `<span class="muted">${i < run.position ? "" : "waiting"}</span>`;
+    else {
+      const flag = STATUS_TEXT[res.status] ? `<div class="${res.status === "error" ? "err" : "warn"} small">${esc(STATUS_TEXT[res.status])}${res.note ? ": " + esc(res.note) : ""}</div>` : (res.note ? `<div class="muted small">${esc(res.note)}</div>` : "");
+      body = flag + (res.reels?.length ? `<div class="reels">${res.reels.map(reelCard).join("")}</div>` : "");
+    }
+    const meta = res ? `<div class="muted small">${res.reels?.length || 0}/5 · scanned ${res.scanned || 0}${res.added != null ? ` · +${res.added} new` : ""}</div>` : "";
+    return `<tr><td><span class="tag">#${esc(h)}</span>${meta}</td><td>${body}</td></tr>`;
+  }).join("");
+}
+
+async function renderBuckets(force) {
+  const b = await api("/api/buckets");
+  const key = JSON.stringify(Object.entries(b).map(([k, v]) => [k, v.length, v[0]?.last_seen_at]));
+  if (!force && key === lastBucketsKey) return; lastBucketsKey = key;
+  const open = new Set([...document.querySelectorAll("details.bucket[open]")].map(d => d.dataset.tag));
+  const tags = Object.keys(b);
+  $("buckets").innerHTML = tags.length ? tags.map(t => `<details class="bucket" data-tag="${esc(t)}" ${open.has(t) ? "open" : ""}>
+      <summary><span class="tag">#${esc(t)}</span> <span class="muted">· ${b[t].length} saved Reel(s)</span></summary>
+      <div class="reels" style="margin-top:10px">${b[t].map(r => reelCard(r)).join("")}</div></details>`).join("") : "Nothing saved yet.";
+}
+
+function renderLogs(logs) {
+  if (!logs.length) return;
+  const box = $("log"), atBottom = box.scrollTop + box.clientHeight >= box.scrollHeight - 20;
+  box.insertAdjacentHTML("beforeend", logs.map(l => `<div class="${esc(l.level)}">${new Date(l.t * 1000).toLocaleTimeString()} [${esc(l.level)}] ${esc(l.msg)}</div>`).join(""));
+  lastLog = logs[logs.length - 1].id;
+  if (atBottom) box.scrollTop = box.scrollHeight;
+}
+
+async function refresh() {
+  try { state = await api(`/api/state?after=${lastLog}`); } catch (e) { $("status").textContent = "Server offline"; return; }
+  const s = state.status;
+  $("status").className = "pill " + s; $("status").textContent = s + (state.current_hashtag && s === "Running" ? ` · #${state.current_hashtag}` : "");
+  const q = state.quota, pct = Math.min(100, q.used / q.limit * 100);
+  $("qbar").className = "bar" + (q.used >= q.limit ? " full" : q.used >= q.limit * .8 ? " warn" : "");
+  $("qbar").firstElementChild.style.width = pct + "%";
+  $("qtext").textContent = `${q.used}/${q.limit} unique hashtags used in last 7 days`;
+  $("qinfo").textContent = q.used ? `Each hashtag's slot frees 7 days after its first query.${q.next_slot_frees_at ? " Next slot frees " + fmt(q.next_slot_frees_at) + "." : ""}` : "No hashtags queried in the last 7 days.";
+  $("qlist").innerHTML = q.hashtags.map(h => `<div>#${esc(h.hashtag)} · first ${fmt(h.first_queried_at)} · frees ${fmt(h.frees_at)}</div>`).join("");
+
+  const busy = s === "Running" || s === "Pausing";
+  $("runBtn").disabled = busy;
+  $("pauseBtn").disabled = s === "Pausing" || s === "Paused";
+  $("runBtn").textContent = state.resumable ? `Run (resume #${state.resumable.next})` : "Run";
+  $("banner").hidden = state.configured;
+  if (!state.configured) $("banner").textContent = "No access token / IG user ID found. Add them to hashtag_reels/.env and restart.";
+
+  if (!editorDirty && document.activeElement !== $("bucketText") && state.bucket.length && !$("bucketText").value)
+    $("bucketText").value = JSON.stringify({bucket: state.bucket});
+  if (document.activeElement !== $("schedTime") && !$("schedTime").dataset.touched) {
+    $("schedOn").checked = state.schedule.enabled; $("schedTime").value = state.schedule.time;
+  }
+  $("schedInfo").textContent = state.schedule.enabled
+    ? `On, at ${state.schedule.time} local time. Last daily slot used: ${state.last_scheduled_date || "never"}.${s === "Paused" ? " Paused, so it will not fire until you press Run." : ""}`
+    : "Off. Manual Run works anytime.";
+  renderRun(state.run);
+  renderLogs(state.logs);
+  if (!busy || Math.random() < .5) renderBuckets();
+}
+
+async function validate() {
+  try {
+    const v = await api("/api/validate", {text: $("bucketText").value});
+    $("validation").innerHTML = `<div class="${v.ok ? "ok" : "err"}">${v.count} hashtag(s) · ${v.already_in_window.length} already counted this week (free to re-query) · ${v.new.length} new · ${v.free_slots} slot(s) free (${v.used}/${v.limit} used)</div>` +
+      v.warnings.map(w => `<div class="warn">⚠ ${esc(w)}</div>`).join("");
+    return v;
+  } catch (e) { $("validation").innerHTML = `<div class="err">${esc(e.message)}</div>`; return null; }
+}
+
+$("bucketText").addEventListener("input", () => { editorDirty = true; });
+$("validateBtn").onclick = validate;
+$("saveBucketBtn").onclick = async () => { const v = await validate(); if (!v || !v.ok) return;
+  await api("/api/bucket", {text: $("bucketText").value}); editorDirty = false; };
+$("sampleBtn").onclick = () => { $("bucketText").value = JSON.stringify({bucket: ["coffee", "coffeebrew", "specialtycoffee", "latteart", "espresso"]}, null, 1); editorDirty = true; validate(); };
+$("fileIn").onchange = async e => { const f = e.target.files[0]; if (!f) return; $("bucketText").value = await f.text(); editorDirty = true; validate(); e.target.value = ""; };
+$("runBtn").onclick = async () => {
+  const text = $("bucketText").value.trim();
+  if (text) { const v = await validate(); if (!v || !v.ok) return; }
+  try { await api("/api/run", text ? {text} : {}); editorDirty = false; } catch (e) { alert(e.message); }
+  refresh();
+};
+$("pauseBtn").onclick = async () => { await api("/api/pause", {}); refresh(); };
+$("schedTime").addEventListener("input", () => $("schedTime").dataset.touched = 1);
+$("schedSave").onclick = async () => {
+  try { await api("/api/schedule", {enabled: $("schedOn").checked, time: $("schedTime").value}); delete $("schedTime").dataset.touched; refresh(); }
+  catch (e) { alert(e.message); }
+};
+$("testBtn").onclick = async () => {
+  $("testOut").textContent = "Checking…";
+  const r = await api("/api/test-connection", {});
+  $("testOut").innerHTML = r.ok ? `<span class="ok">Token works for @${esc(r.username)} (${esc(r.id)})</span>` : `<span class="err">${esc(r.error)}</span>`;
+};
+setInterval(() => $("now").textContent = new Date().toLocaleTimeString(), 1000);
+refresh(); renderBuckets(true); setInterval(refresh, 1500);
+</script>
+</body>
+</html>
