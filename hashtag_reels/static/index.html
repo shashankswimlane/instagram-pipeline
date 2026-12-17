@@ -45,6 +45,11 @@
   .pipe.done { background:#d1fadf; color:var(--green); } .pipe.processing, .pipe.queued { background:#d1e9ff; color:var(--blue); }
   .pipe.failed, .pipe.no_media, .pipe.download_failed { background:#ffe4e8; color:var(--red); }
   .src { font-size:10px; color:var(--muted); }
+  .pipe.awaiting_approval { background:#fef0c7; color:var(--amber); } .pipe.approved { background:#d1e9ff; color:var(--blue); }
+  .hitlbtns { display:flex; gap:4px; margin-top:4px; }
+  .hitlbtns button { padding:3px 8px; font-size:12px; font-weight:600; border:0; color:#fff; }
+  .ok-btn { background:var(--green); } .no-btn { background:var(--red); }
+  #hitl { background:#fffaeb; border:1px solid #fedf89; color:#93370d; padding:10px 14px; border-radius:8px; margin:12px 24px 0; }
   .reel .cap { color:var(--muted); overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
   .tag { font-weight:700; }
   details.bucket { border-top:1px solid var(--line); padding:10px 0; }
@@ -75,6 +80,7 @@
   </div>
 </header>
 <div id="banner" class="banner" hidden></div>
+<div id="hitl"><b>Human in the loop:</b> loading…</div>
 
 <main>
   <div class="col">
@@ -148,7 +154,8 @@ async function api(path, body) {
   return j;
 }
 
-const PIPE_TEXT = {pending:"Saved, downloading", downloaded:"Downloaded", queued:"In 8010 queue",
+const PIPE_TEXT = {pending:"Saved, downloading", downloaded:"Downloaded",
+  awaiting_approval:"Needs your approval", approved:"Approved, sending", rejected:"Rejected", queued:"In 8010 queue",
   processing:"Shot detailing on 8000", done:"Done · in 8010", failed:"Pipeline failed",
   no_media:"No video from Meta", download_failed:"Download failed"};
 let pipeById = {};
@@ -156,13 +163,17 @@ function reelCard(r) {
   const link = safeUrl(r.permalink), media = safeUrl(r.media_url);
   const p = pipeById[r.id || r.reel_id] || (r.pipeline_status ? {s: r.pipeline_status, n: r.pipeline_note} : null);
   const badge = p ? `<span class="pipe ${esc(p.s)}" title="${esc(p.n || "")}">${esc(PIPE_TEXT[p.s] || p.s)}</span>` : "";
+  const sc = p && p.sc || r.shortcode;
+  const local = sc && p && !["pending", "no_media", "download_failed"].includes(p.s) ? `/media/${encodeURIComponent(sc)}.mp4` : "";
+  const hitl = p && sc && (p.s === "awaiting_approval" || p.s === "rejected")
+    ? `<div class="hitlbtns">${p.s === "awaiting_approval" ? `<button class="ok-btn" onclick="decide('${esc(sc)}','approve')">Confirm</button><button class="no-btn" onclick="decide('${esc(sc)}','reject')">Reject</button>` : `<button class="ok-btn" onclick="decide('${esc(sc)}','approve')">Confirm anyway</button>`}</div>` : "";
   const src = r.source ? `<span class="src">${r.source === "recent_media" ? "recent (24 h)" : "top"}</span>` : "";
   return `<div class="reel">
-    <div class="thumb">${media ? `<video src="${esc(media)}#t=0.5" preload="metadata" muted playsinline></video>` : "no preview"}
+    <div class="thumb">${(local || media) ? `<video src="${esc(local || media)}#t=0.5" preload="metadata" muted playsinline></video>` : "no preview"}
       ${link ? `<a class="ov" href="${esc(link)}" target="_blank" rel="noopener" title="Open on Instagram"></a>` : ""}</div>
     <div class="stats"><span>♥ ${num(r.like_count)}</span><span>💬 ${num(r.comments_count)}</span></div>
     <div class="cap">${esc((r.caption || "").slice(0, 120))}</div>
-    ${badge} ${src}
+    ${badge} ${src}${hitl}
     ${link ? `<div><a href="${esc(link)}" target="_blank" rel="noopener">Open reel</a></div>` : ""}
   </div>`;
 }
@@ -194,7 +205,11 @@ async function renderBuckets(force) {
   const b = await api("/api/buckets");
   const before = JSON.stringify(pipeById);
   pipeById = {};
-  for (const list of Object.values(b)) for (const r of list) pipeById[r.reel_id] = {s: r.pipeline_status || "pending", n: r.pipeline_note};
+  for (const list of Object.values(b)) for (const r of list) pipeById[r.reel_id] = {s: r.pipeline_status || "pending", n: r.pipeline_note, sc: r.shortcode};
+  const waiting = new Set(Object.values(pipeById).filter(p => p.s === "awaiting_approval").map(p => p.sc));
+  $("hitl").innerHTML = waiting.size
+    ? `<b>Human in the loop:</b> ${waiting.size} Reel(s) wait for your approval. Press <b>Confirm</b> on a Reel to send it to 8010 for shot detailing on 8000, or <b>Reject</b> to keep it out.`
+    : `<b>Human in the loop:</b> no Reels waiting. New Reels stop here until you confirm them.`;
   if (JSON.stringify(pipeById) !== before) lastRunKey = "";   // repaint run table badges
   const cats = (state && state.categories) || {};
   const key = JSON.stringify([Object.entries(b).map(([k, v]) => [k, v.length, v[0]?.last_seen_at]), cats, pipeById]);
@@ -284,6 +299,10 @@ $("runBtn").onclick = async () => {
   try { await api("/api/run", text ? {text} : {}); editorDirty = false; } catch (e) { alert(e.message); }
   refresh();
 };
+async function decide(sc, action) {
+  try { await api(`/api/reels/${encodeURIComponent(sc)}/${action}`, {}); } catch (e) { alert(e.message); }
+  lastBucketsKey = ""; renderBuckets(true); refresh();
+}
 $("pauseBtn").onclick = async () => { await api("/api/pause", {}); refresh(); };
 $("schedTime").addEventListener("input", () => $("schedTime").dataset.touched = 1);
 $("schedSave").onclick = async () => {

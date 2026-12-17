@@ -364,8 +364,17 @@ def test_pipeline_link_download_enqueue_and_done(env, tmp_path):
                         eng.log, categories=lambda: {"coffee": "Food & Beverage"}, http=http)
     link.tick()
     rows = store.buckets()["coffee"]
-    assert all(r["pipeline_status"] == "queued" for r in rows)
-    assert len(http.posts) == 5 and http.posts[0]["bucket"] == "coffee"
+    # Human in the loop: downloaded, but nothing is sent until approved.
+    assert all(r["pipeline_status"] == "awaiting_approval" for r in rows) and http.posts == []
+    assert link.reject(rows[4]["shortcode"])["ok"]
+    for r in rows[:4]:
+        assert link.approve(r["shortcode"])["ok"]
+    link.tick()
+    rows = store.buckets()["coffee"]
+    assert sorted(r["pipeline_status"] for r in rows) == ["queued"] * 4 + ["rejected"]
+    enq = [p for p in http.posts if p and "bucket" in p]
+    assert len(enq) == 4 and enq[0]["bucket"] == "coffee"
+    http.posts = enq
     assert http.posts[0]["category"] == "Food & Beverage"
     assert http.posts[0]["url"].startswith("https://www.instagram.com/reel/")
     assert Path(http.posts[0]["video_path"]).read_bytes() == b"video-bytes"
@@ -374,7 +383,7 @@ def test_pipeline_link_download_enqueue_and_done(env, tmp_path):
     link.tick()
     done = [r for r in store.buckets()["coffee"] if r["shortcode"] == sc][0]
     assert done["pipeline_status"] == "done" and "7 shots" in done["pipeline_note"]
-    assert len(http.posts) == 5          # nothing re-sent
+    assert len([p for p in http.posts if p and "bucket" in p]) == 4          # nothing re-sent
 
 
 def test_no_media_url_is_not_sent(env, tmp_path):

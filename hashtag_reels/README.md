@@ -230,3 +230,20 @@ Application request limit reached`). The client backs off and retries 5 times,
 then records the hashtag as an error; run it again later (it is already in
 the window, so no quota is used). Pages are 50 items by default to keep the
 request count low.
+
+## Human in the loop (Confirm / Reject)
+
+Nothing is sent for shot detailing without a person's OK. After a run, each
+Reel's video is downloaded (Meta's link expires) and the Reel waits on 8020
+with the yellow badge **Needs your approval** and two buttons:
+
+- **Confirm** sends it to 8010 (`POST /reels/enqueue`), which runs it through
+  8000's shot detailing. When that finishes it appears in 8010/8000.
+- **Reject** keeps it out (it stays on 8020 as *Rejected*; *Confirm anyway*
+  undoes that).
+
+API: `POST /api/reels/<shortcode>/approve` and `/reject`. Reels that were sent
+to 8010 before this step existed were put on hold in 8010's queue and now
+wait for approval as well. Recent Reels are picked by likes + comments
+(`HR_RANK_BY_ENGAGEMENT`, `HR_RECENT_SCAN`). Previews play from the local copy
+at `/media/<shortcode>.mp4`, since Instagram's CDN refuses to play in other sites.

@@ -3,7 +3,9 @@
 For every Reel saved into a hashtag bucket:
   pending      -> download the video from Meta's media_url (official, signed URL,
                   so it is fetched right away before it expires)
-  downloaded   -> POST 8010 /reels/enqueue (8010 copies the file, no yt-dlp)
+  awaiting_approval -> HUMAN IN THE LOOP: nothing goes further until someone
+                  presses Confirm on 8020 (Reject keeps it out for good)
+  approved     -> POST 8010 /reels/enqueue (8010 copies the file, no yt-dlp)
   queued / processing -> 8010 has it in its queue / is running it through 8000
   done         -> shot detailing finished; 8010 (and the 8000 list) now show it
   failed / no_media / download_failed -> shown on 8020 with the reason
@@ -66,7 +68,7 @@ class PipelineLink:
                                         "it will be retried after the next run refreshes the link")
                 self.log("warn", f"{sc}: video download failed ({status or type(e).__name__})")
                 return
-        self.store.set_pipeline(sc, "downloaded", "Video saved, waiting to be sent to 8010", str(out))
+        self.store.set_pipeline(sc, "awaiting_approval", "Waiting for your approval (human in the loop)", str(out))
         self.log("ok", f"{sc}: video downloaded ({out.stat().st_size // 1024} KB)")
 
     def _enqueue(self, rows: list[dict]) -> None:
@@ -82,14 +84,19 @@ class PipelineLink:
                 r = self.http.post(f"{self.base}/reels/enqueue", json=payload, timeout=20)
             except requests.RequestException:
                 self.reachable = False
-                self.store.set_pipeline(sc, "downloaded", "8010 pipeline not reachable; will retry")
+                self.store.set_pipeline(sc, "approved", "Approved; 8010 pipeline not reachable, will retry")
                 return
             if r.status_code >= 400:
                 self.store.set_pipeline(sc, "failed", f"8010 refused it: {r.status_code} {r.text[:200]}")
                 self.log("error", f"{sc}: 8010 refused the reel ({r.status_code})")
                 return
         self.reachable = True
-        self.store.set_pipeline(sc, "queued", "In the 8010 queue (after any DM reels)")
+        # It may already be in 8010, held from before approval existed: let it run.
+        try:
+            self.http.post(f"{self.base}/reels/{sc}/release", timeout=15)
+        except requests.RequestException:
+            pass
+        self.store.set_pipeline(sc, "queued", "Approved · in the 8010 queue (after any DM reels)")
         self.log("info", f"{sc}: sent to 8010 for processing ({', '.join('#' + r['hashtag'] for r in rows)})")
 
     def _sync(self) -> None:
@@ -113,6 +120,8 @@ class PipelineLink:
             if new == "done":
                 note = f"Shot detailing done ({x.get('frames') or 0} shots). Listed in 8010/8000."
             old = mine[sc]
+            if old.get("pipeline_status") in ("awaiting_approval", "rejected", "approved", "pending"):
+                continue          # 8010 has it held; the human decision wins
             if new != old.get("pipeline_status") or note != (old.get("pipeline_note") or ""):
                 self.store.set_pipeline(sc, new, note)
                 if new != old.get("pipeline_status") and new in ("done", "failed"):
@@ -128,12 +137,58 @@ class PipelineLink:
                     seen.add(row["shortcode"])
                     self._download(row)
             groups: dict[str, list[dict]] = {}
-            for row in self.store.pipeline_rows(("downloaded",)):
+            for row in self.store.pipeline_rows(("approved",)):
                 groups.setdefault(row["shortcode"], []).append(row)
             for rows in groups.values():
                 if any(r.get("video_path") for r in rows):
                     self._enqueue(rows)
             self._sync()
+
+    # ---------- human in the loop ----------
+    def approve(self, shortcode: str) -> dict:
+        rows = [r for r in self.store.pipeline_rows() if r["shortcode"] == shortcode]
+        if not rows:
+            return {"ok": False, "error": "unknown reel"}
+        st = rows[0].get("pipeline_status")
+        if st not in ("awaiting_approval", "rejected"):
+            return {"ok": False, "error": f"Reel is {st}, nothing to approve"}
+        self.store.set_pipeline(shortcode, "approved", "Approved by you · sending to 8010")
+        self.log("info", f"{shortcode}: approved (human in the loop), sending to 8010 for shot detailing")
+        self.wake()
+        return {"ok": True}
+
+    def reject(self, shortcode: str) -> dict:
+        rows = [r for r in self.store.pipeline_rows() if r["shortcode"] == shortcode]
+        if not rows:
+            return {"ok": False, "error": "unknown reel"}
+        st = rows[0].get("pipeline_status")
+        if st not in ("awaiting_approval", "approved"):
+            return {"ok": False, "error": f"Reel is {st}, it can't be rejected now"}
+        self._hold(shortcode)
+        self.store.set_pipeline(shortcode, "rejected", "Rejected by you · not sent for shot detailing")
+        self.log("info", f"{shortcode}: rejected (human in the loop)")
+        return {"ok": True}
+
+    def _hold(self, shortcode: str) -> bool:
+        try:
+            r = self.http.post(f"{self.base}/reels/{shortcode}/hold", timeout=15)
+            return r.status_code < 400
+        except requests.RequestException:
+            return False
+
+    def gate_already_sent(self) -> int:
+        """Reels sent to 8010 before approval existed and still waiting there:
+        hold them in 8010 and ask for approval. A reel already running is left."""
+        n = 0
+        for row in self.store.pipeline_rows(("queued", "downloaded")):
+            sc = row["shortcode"]
+            if row.get("pipeline_status") == "queued" and not self._hold(sc):
+                continue        # already processing (or 8010 down): leave as is
+            self.store.set_pipeline(sc, "awaiting_approval", "Waiting for your approval (human in the loop)")
+            n += 1
+        if n:
+            self.log("info", f"Human in the loop: {n} reel(s) now wait for your approval")
+        return n
 
     # ---------- thread ----------
     def wake(self) -> None:
@@ -141,6 +196,10 @@ class PipelineLink:
 
     def start(self, every: float = 10.0) -> None:
         def loop():
+            try:
+                self.gate_already_sent()
+            except Exception as e:
+                self.log("error", f"Approval gate error: {e}")
             while not self._stop.is_set():
                 try:
                     self.tick()

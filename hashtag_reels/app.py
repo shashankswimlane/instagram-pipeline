@@ -134,6 +134,32 @@ def run(payload: dict = Body(default={})):
     return JSONResponse(r, status_code=200 if r["ok"] else 400)
 
 
+@app.get("/media/{shortcode}.mp4")
+def media(shortcode: str):
+    """The copy downloaded from Meta's media_url, so the page can preview it
+    (Instagram's CDN refuses to play inside other sites)."""
+    import re
+    if not re.fullmatch(r"[A-Za-z0-9_-]{5,40}", shortcode):
+        raise HTTPException(404)
+    path = config.DATA_DIR / "videos" / f"{shortcode}.mp4"
+    if not path.is_file():
+        raise HTTPException(404)
+    return FileResponse(path, media_type="video/mp4")
+
+
+@app.post("/api/reels/{shortcode}/approve")
+def approve_reel(shortcode: str):
+    """Human in the loop: only an approved Reel goes on to 8010/8000 shot detailing."""
+    r = link.approve(shortcode)
+    return JSONResponse(r, status_code=200 if r["ok"] else 400)
+
+
+@app.post("/api/reels/{shortcode}/reject")
+def reject_reel(shortcode: str):
+    r = link.reject(shortcode)
+    return JSONResponse(r, status_code=200 if r["ok"] else 400)
+
+
 @app.post("/api/pause")
 def pause():
     return engine.pause()
