@@ -97,6 +97,17 @@
     </section>
 
     <section class="card">
+      <h2>Reel filter</h2>
+      <div class="row" style="margin-top:0">
+        Keep a Reel only if it has
+        <input type="number" id="minLikes" min="0" step="500" style="width:90px"> likes <b>OR</b>
+        <input type="number" id="minComments" min="0" step="10" style="width:70px"> comments
+        <button id="filterSave">Save</button>
+      </div>
+      <div id="filterInfo" class="small muted" style="margin-top:6px">Meta shows only likes and comments for other people's Reels (no views). 0 and 0 = keep all.</div>
+    </section>
+
+    <section class="card">
       <h2>Daily run</h2>
       <div class="row" style="margin-top:0">
         <label><input type="checkbox" id="schedOn"> Run automatically every day at</label>
@@ -268,6 +279,9 @@ async function refresh() {
   $("schedInfo").textContent = state.schedule.enabled
     ? `On, at ${state.schedule.time} local time. Last daily slot used: ${state.last_scheduled_date || "never"}.${s === "Paused" ? " Paused, so it will not fire until you press Run." : ""}`
     : "Off. Manual Run works anytime.";
+  if (state.reel_filter && document.activeElement !== $("minLikes") && document.activeElement !== $("minComments") && !$("minLikes").dataset.touched) {
+    $("minLikes").value = state.reel_filter.min_likes; $("minComments").value = state.reel_filter.min_comments;
+  }
   renderRun(state.run);
   renderLogs(state.logs);
   if (!busy || Math.random() < .5) renderBuckets();
@@ -303,6 +317,12 @@ async function decide(sc, action) {
   try { await api(`/api/reels/${encodeURIComponent(sc)}/${action}`, {}); } catch (e) { alert(e.message); }
   lastBucketsKey = ""; renderBuckets(true); refresh();
 }
+["minLikes", "minComments"].forEach(id => $(id).addEventListener("input", () => $("minLikes").dataset.touched = 1));
+$("filterSave").onclick = async () => {
+  try { await api("/api/filter", {min_likes: +$("minLikes").value || 0, min_comments: +$("minComments").value || 0});
+        delete $("minLikes").dataset.touched; refresh(); }
+  catch (e) { alert(e.message); }
+};
 $("pauseBtn").onclick = async () => { await api("/api/pause", {}); refresh(); };
 $("schedTime").addEventListener("input", () => $("schedTime").dataset.touched = 1);
 $("schedSave").onclick = async () => {

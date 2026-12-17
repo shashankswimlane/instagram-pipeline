@@ -464,3 +464,26 @@ def test_top_media_skipped_before_reels_date(env):
     eng.run(["coffee"]); wait_done(eng)
     assert c.page_calls == []                          # no top_media call at all
     assert len(store.latest_run()["results"]["coffee"]["reels"]) == 5
+
+
+def test_like_or_comment_filter(env):
+    eng, store, h = env
+    eng.settings.update(min_likes=5000, min_comments=50)
+    c = h["c"]
+    c.pages = {"id_coffee": []}
+    items = [
+        {"id": "a", "media_type": "VIDEO", "like_count": 6000, "comments_count": 1},     # likes ok
+        {"id": "b", "media_type": "VIDEO", "like_count": 100, "comments_count": 60},     # comments ok
+        {"id": "c", "media_type": "VIDEO", "like_count": None, "comments_count": 75},    # hidden likes, comments ok
+        {"id": "d", "media_type": "VIDEO", "like_count": 4999, "comments_count": 49},    # below both
+        {"id": "e", "media_type": "IMAGE", "like_count": 90000, "comments_count": 900},  # not a Reel
+    ]
+    for it in items:
+        it.update(permalink=f"https://www.instagram.com/reel/{it['id']}xxxxx/", media_url="https://cdn/x.mp4")
+    c.recent_media_page = lambda hid, limit, after=None: {"data": items, "paging": {}}
+    eng.run(["coffee"]); wait_done(eng)
+    res = store.latest_run()["results"]["coffee"]
+    assert [r["id"] for r in res["reels"]] == ["a", "b", "c"]
+    assert res["below_filter"] == 1
+    eng.set_reel_filter(0, 0)
+    assert eng._qualifies(items[3], eng.reel_filter())

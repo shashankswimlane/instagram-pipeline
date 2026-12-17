@@ -451,9 +451,35 @@ class Engine:
             self.log("ok", f"#{tag}: {len(res['reels'])} Reel(s) from {res['scanned']} item(s) / "
                            f"{res['pages']} page(s) · bucket +{added} new, {updated} refreshed")
         elif res["status"] == "ok":
-            res["note"] = f"No VIDEO items in the {res['scanned']} top/recent media checked"
+            f = self.reel_filter()
+            below = res.get("below_filter", 0)
+            res["note"] = (f"No Reel with {f['min_likes']:,}+ likes or {f['min_comments']:,}+ comments in the "
+                           f"{res['scanned']} posts checked ({below} Reel(s) below the bar)"
+                           if below else f"No VIDEO items in the {res['scanned']} top/recent media checked")
             self.log("warn", f"#{tag}: {res['note']}")
         return res
+
+    def reel_filter(self) -> dict:
+        f = self.store.kv_get("reel_filter") or {}
+        return {"min_likes": int(f.get("min_likes", self.settings.get("min_likes", 0)) or 0),
+                "min_comments": int(f.get("min_comments", self.settings.get("min_comments", 0)) or 0)}
+
+    def set_reel_filter(self, min_likes: int, min_comments: int) -> dict:
+        if min_likes < 0 or min_comments < 0:
+            raise ValueError("Use 0 or more")
+        self.store.kv_set("reel_filter", {"min_likes": int(min_likes), "min_comments": int(min_comments)})
+        self.log("info", f"Reel filter: {min_likes:,}+ likes OR {min_comments:,}+ comments"
+                         + (" (off)" if not min_likes and not min_comments else ""))
+        return self.reel_filter()
+
+    def _qualifies(self, item: dict, f: dict) -> bool:
+        """Kept if likes >= min_likes OR comments >= min_comments. Hidden like
+        counts only count by comments. Both 0 = no filter."""
+        ml, mc = f["min_likes"], f["min_comments"]
+        if not ml and not mc:
+            return True
+        likes, comments = item.get("like_count"), item.get("comments_count") or 0
+        return bool((ml and likes is not None and likes >= ml) or (mc and comments >= mc))
 
     @staticmethod
     def _engagement(item: dict) -> int:
@@ -473,6 +499,7 @@ class Engine:
         need = REELS_PER_HASHTAG - len(res["reels"])
         cap = max(1, min(cap, MAX_RESULTS_PER_HASHTAG))
         pool: list[dict] = []
+        f = self.reel_filter()
         while scanned < cap and (rank_all or len(pool) < need):
             if self._pause.is_set():
                 res["status"] = "interrupted"
@@ -484,6 +511,9 @@ class Engine:
             scanned += len(items)
             for item in items:
                 if item.get("media_type") == "VIDEO" and item.get("id") not in seen:
+                    if not self._qualifies(item, f):
+                        res["below_filter"] = res.get("below_filter", 0) + 1
+                        continue
                     seen.add(item.get("id"))
                     reel = {k: item.get(k) for k in (
                         "id", "permalink", "caption", "timestamp", "like_count", "comments_count",

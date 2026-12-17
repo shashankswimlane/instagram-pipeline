@@ -54,12 +54,16 @@ def load_settings() -> dict:
         # recent_media: read this many items per hashtag (cap 200) and keep the
         # 5 Reels with the most likes + comments, instead of the first 5.
         "rank_by_engagement": get("HR_RANK_BY_ENGAGEMENT", "1") != "0",
-        "recent_scan": max(1, min(200, int(get("HR_RECENT_SCAN", "100")))),
+        "recent_scan": max(1, min(200, int(get("HR_RECENT_SCAN", "200")))),
         # Meta adds Reels to top_media on 16 Feb 2027. Before that date the
         # tool skips top_media entirely (it can't return Reels; saves calls).
         "skip_top_media_before": get("HR_SKIP_TOP_MEDIA_BEFORE", "2027-02-16"),
         # After Meta's hourly limit (#4) pause this long, then resume by itself.
         "throttle_pause_s": int(get("HR_THROTTLE_PAUSE_S", "3900")),
+        # A Reel qualifies only with >= min_likes likes OR >= min_comments
+        # comments (0 = off). Editable on the page; these are the defaults.
+        "min_likes": int(get("HR_MIN_LIKES", "5000")),
+        "min_comments": int(get("HR_MIN_COMMENTS", "50")),
         "top_media_scan": max(1, min(200, int(get("HR_TOP_MEDIA_SCAN", "50")))),
         # The 8010 pipeline that downloads + hands reels to 8000 for shot detailing.
         "pipeline_url": get("HR_PIPELINE_URL", "http://127.0.0.1:8010").rstrip("/"),

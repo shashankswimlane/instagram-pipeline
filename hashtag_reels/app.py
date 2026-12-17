@@ -74,6 +74,7 @@ def state(after: int = 0):
         "last_scheduled_date": store.kv_get("last_scheduled_date"),
         "run": run,
         "configured": bool(settings["access_token"] and settings["ig_user_id"]),
+        "reel_filter": engine.reel_filter(),
         "pipeline": {"url": link.base, "enabled": link.enabled, "reachable": link.reachable},
         "logs": engine.logs_since(after),
     }
@@ -158,6 +159,14 @@ def approve_reel(shortcode: str):
 def reject_reel(shortcode: str):
     r = link.reject(shortcode)
     return JSONResponse(r, status_code=200 if r["ok"] else 400)
+
+
+@app.post("/api/filter")
+def set_filter(payload: dict = Body(...)):
+    try:
+        return engine.set_reel_filter(int(payload.get("min_likes", 0)), int(payload.get("min_comments", 0)))
+    except (TypeError, ValueError) as e:
+        raise HTTPException(400, str(e))
 
 
 @app.post("/api/pause")
